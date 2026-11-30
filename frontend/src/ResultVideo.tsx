@@ -15,6 +15,7 @@ function formatTime(time:number){
 
 function Player({src,className,subtitleIntervals=[],sourceCaptions=[],sourceRecordings=[],timingScale=1,avatarReview}:PlayerProps){
  const video=useRef<HTMLVideoElement|null>(null),resume=useRef(0);
+ const phraseEnd=useRef<number|null>(null);
  const zoomCanvas=useRef<HTMLCanvasElement>(null);
  const [zoom,setZoom]=useState(false);
  const [error,setError]=useState(''),[retrying,setRetrying]=useState(false);
@@ -98,8 +99,12 @@ function Player({src,className,subtitleIntervals=[],sourceCaptions=[],sourceReco
    resume.current=0;
   }}
   onRateChange={e=>setReviewRate(e.currentTarget.playbackRate)}
+  onPause={()=>{phraseEnd.current=null}}
   onTimeUpdate={e=>{
    const media=e.currentTarget;
+   if(phraseEnd.current!==null&&media.currentTime>=phraseEnd.current){
+    const end=phraseEnd.current;phraseEnd.current=null;media.pause();media.currentTime=end;
+   }
    if((expanded||zoom)&&(!zoom||!fps||media.paused||typeof media.requestVideoFrameCallback!=='function'))setCurrentTime(media.currentTime);
   }}
   onSeeked={e=>{if(expanded||zoom)setCurrentTime(e.currentTarget.currentTime)}}
@@ -143,7 +148,14 @@ function Player({src,className,subtitleIntervals=[],sourceCaptions=[],sourceReco
     <div className="actions"><button type="button" disabled={duration<=reference.start*scale} onClick={()=>{
      referenceVideo.current?.pause();
      if(video.current){video.current.pause();video.current.currentTime=reference.start*scale}
-    }}>Avatardagi shu jumlaga qaytish</button></div>
+    }}>Avatardagi shu jumlaga qaytish</button>
+    <button type="button" disabled={duration<=reference.start*scale} onClick={async()=>{
+     const media=video.current;if(!media)return;
+     referenceVideo.current?.pause();
+     media.currentTime=reference.start*scale;
+     phraseEnd.current=Math.min(duration,reference.end*scale);
+     try{await media.play()}catch{phraseEnd.current=null}
+    }}>Avatarda shu jumlani ijro etish</button></div>
     <small>ASL tarjimonining manba yozuvi · <a href="https://how2sign.github.io/" target="_blank" rel="noreferrer">How2Sign</a></small>
    </>}
   </details>}
