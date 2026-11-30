@@ -61,7 +61,10 @@ async function main(){
     return frames;
    };
   });
-  const samples=JSON.parse(fs.readFileSync(path.join(corpus,'samples.json'),'utf8'));
+  const catalog=JSON.parse(fs.readFileSync(path.join(corpus,'samples.json'),'utf8'));
+  const sampleId=process.argv[5];
+  const samples=sampleId?catalog.filter(sample=>sample.id===sampleId):catalog;
+  if(!samples.length)throw Error('Unknown sample ID: '+sampleId);
   const record={model_sha256:sha(task),package:JSON.parse(fs.readFileSync(path.join(vision,'package.json'),'utf8')).version,
    detector:'MediaPipe HolisticLandmarker, CPU, IMAGE, default thresholds',clips:[]};
   const alternates=process.argv[4]==='--alternates';
@@ -89,7 +92,8 @@ async function main(){
     for(const f of current)fs.unlinkSync(f);
     current=[];
   }
-  fs.writeFileSync(path.join(dir,published?'published-landmarks.json':alternates?'alternate-landmarks.json':'landmarks.json'),JSON.stringify(record));
+  const filename=published?'published-landmarks':alternates?'alternate-landmarks':'landmarks';
+  fs.writeFileSync(path.join(dir,filename+(sampleId?'-'+sampleId:'')+'.json'),JSON.stringify(record));
  }finally{
   if(browser)await browser.close();
   server.close();
