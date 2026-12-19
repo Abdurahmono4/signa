@@ -33,6 +33,9 @@ def main():
             args+=['-t','2',str(path)]
             subprocess.run(args,check=True,capture_output=True)
             with path.open('rb') as f:r=client.post('/api/upload',files={'file':(path.name,f)})
+            if kind == 'audio':
+                assert r.status_code == 415
+                continue
             r.raise_for_status();id=r.json()['id'];assert r.json()['kind']==kind
             r=client.post('/api/jobs',json={'job_id':id,'model':'tiny'});r.raise_for_status()
             job=wait(client,id,['ready']);assert job['translation']['coverage']==0

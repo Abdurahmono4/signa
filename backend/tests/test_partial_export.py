@@ -1,3 +1,4 @@
+from backend.tests.media_fixture import media_job
 """Actual FFmpeg export with synthetic frames: never an avatar visual test."""
 import time,subprocess
 from fastapi.testclient import TestClient
@@ -12,7 +13,7 @@ def test_partial_export_preserves_full_transcript_and_labels_unsupported_time(tm
     source=tmp_path/'tone.wav'
     subprocess.run([binary('ffmpeg'),'-v','error','-y','-f','lavfi','-i','sine=frequency=440:sample_rate=16000','-t','2',str(source)],check=True)
     with TestClient(main.app) as client:
-        with source.open('rb') as f:job=client.post('/api/upload',files={'file':(source.name,f)}).json()
+        job=media_job(client,source)
         job.update(status='ready',name='Synthetic partial export fixture',language='en',segments=[{'start':0,'end':2,'text':'Original complete transcript remains.'}],translation={'items':[]})
         save_job(job);ident=job['id']
         r=client.post(f'/api/jobs/{ident}/render/start',json={'engine':'neural','avatar_model':'rocketbox','subtitles':True});assert r.status_code==200

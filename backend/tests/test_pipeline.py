@@ -14,10 +14,10 @@ def test_real_mp4_subtitles_and_audio_content():
     from scripts.smoke_pipeline import png
     import av
     import numpy as np
-    fixture=STORE/'tone.wav'
-    subprocess.run([binary('ffmpeg'),'-v','error','-y','-f','lavfi','-i','sine=frequency=440:sample_rate=16000','-t','2',str(fixture)],check=True)
+    fixture=STORE/'tone.mp4'
+    subprocess.run([binary('ffmpeg'),'-v','error','-y','-f','lavfi','-i','sine=frequency=440:sample_rate=16000','-f','lavfi','-i','color=black:s=320x180','-t','2',str(fixture)],check=True)
     with TestClient(app) as client:
-        with fixture.open('rb') as f:r=client.post('/api/upload',files={'file':('tone.wav',f)})
+        with fixture.open('rb') as f:r=client.post('/api/upload',files={'file':('tone.mp4',f)})
         assert r.status_code==201
         job=r.json();id=job['id']
         job.update(status='ready',segments=[{'start':0,'end':2,'text':"O‘zbekcha subtitr — texnik sinov"}],translation={'items':[],'coverage':0})
@@ -60,7 +60,21 @@ def test_api_text_and_paths():
         assert r.status_code==200 and r.json()['coverage']==0
         assert client.get('/api/jobs/not-an-id').status_code==404
         assert client.post('/api/upload',files={'file':('bad.exe',b'bad')}).status_code==415
-        assert client.post('/api/upload',files={'file':('bad.wav',b'bad')}).status_code==422
+        assert client.post('/api/upload',files={'file':('bad.wav',b'bad')}).status_code==415
+        assert client.post('/api/upload',files={'file':('bad.mp4',b'bad')}).status_code==422
+
+
+def test_video_required_even_with_video_extension(tmp_path):
+    from backend.app.core import binary
+    source = tmp_path / 'sound.mp4'
+    subprocess.run([binary('ffmpeg'), '-v', 'error', '-f', 'lavfi', '-i',
+                    'sine=duration=0.2', str(source)], check=True)
+    with TestClient(app) as client:
+        for name in ('sound.mp3', 'sound.wav', 'sound.m4a', 'sound.ogg', 'sound.flac'):
+            assert client.post('/api/upload', files={'file': (name, source.read_bytes())}).status_code == 415
+        response = client.post('/api/upload', files={'file': (source.name, source.read_bytes())})
+        assert response.status_code == 422
+        assert 'Video tasviri' in response.json()['detail']
 
 def test_unsafe_sign_speed_is_not_translated():
     sign={'id':'fixture','label':'sinov','language':'uz_sign','verified':True,'animation_path':'fixture.json','duration_ms':5000}

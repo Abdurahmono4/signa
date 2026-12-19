@@ -1,3 +1,4 @@
+from backend.tests.media_fixture import media_job
 from copy import deepcopy
 import math
 import subprocess
@@ -26,8 +27,7 @@ def test_slow_source_video_preserves_each_avatar_frame(tmp_path, monkeypatch, fa
     pictures = [run(['-f','lavfi','-i',f'color={color}:s={size}',
                      '-frames:v','1','-c:v','png','-f','image2pipe','pipe:1']) for color in ['red','blue']]
     with TestClient(main.app) as client:
-        with source.open('rb') as media:
-            job=client.post('/api/upload',files={'file':(source.name,media)}).json()
+        job=media_job(client,source)
         job.update(status='ready',language='en',segments=[],translation={'items':[]})
         save_job(job)
         url=f"/api/jobs/{job['id']}"

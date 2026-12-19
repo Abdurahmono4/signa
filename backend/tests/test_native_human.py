@@ -1,3 +1,4 @@
+from backend.tests.media_fixture import media_job
 """Native composition tests use coloured fixtures, never claimed to be signs."""
 import json,time,subprocess
 import pytest
@@ -22,7 +23,7 @@ def test_native_clip_timing_audio_and_no_browser_frames(tmp_path,monkeypatch,rem
         source=tmp_path/'source.mp4'
         subprocess.run([binary('ffmpeg'),'-v','error','-y','-f','lavfi','-i','color=blue:s=640x360:r=24','-i',str(audio),'-shortest','-c:v','libx264','-c:a','aac',str(source)],check=True)
     with TestClient(app) as c:
-        with source.open('rb') as f:job=c.post('/api/upload',files={'file':(source.name,f)}).json()
+        job=media_job(c,source)
         job.update(status='ready',language='en',segments=[],translation={'items':[{'supported':True,'video_url':record['video_url'],'sign_id':ident,'start':.5,'end':1,'duration_ms':500}]})
         save_job(job);id=job['id']
         r=c.post(f'/api/jobs/{id}/render/start',json={'native_human':True,'removeGreen':remove_green,'subtitles':False})

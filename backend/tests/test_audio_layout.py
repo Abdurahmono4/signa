@@ -1,3 +1,4 @@
+from backend.tests.media_fixture import media_job
 """Pixel checks use a plain red fixture, never a sign-language animation."""
 import subprocess,time
 import av,pytest
@@ -15,9 +16,8 @@ def test_png_export_audio_center_and_video_side_panel(tmp_path,kind,layout):
         source=tmp_path/'video.mp4'
         subprocess.run([binary('ffmpeg'),'-v','error','-y','-f','lavfi','-i','color=blue:s=640x360:r=24','-i',str(wav),'-shortest','-c:v','libx264','-c:a','aac',str(source)],check=True)
     with TestClient(app) as client:
-        with source.open('rb') as f:response=client.post('/api/upload',files={'file':(source.name,f)})
-        assert response.status_code==201
-        job=response.json();job.update(status='ready',segments=[],translation={'items':[]});save_job(job)
+        job=media_job(client,source)
+        job.update(status='ready',segments=[],translation={'items':[]});save_job(job)
         id=job['id'];session=client.post(f'/api/jobs/{id}/render/start',json={'subtitles':False,'layout':layout}).json()
         for n in range(session['frames']):assert client.put(f"/api/jobs/{id}/frames/{session['token']}/{n}",content=image.read_bytes()).status_code==200
         assert client.post(f'/api/jobs/{id}/render/finish',json={}).status_code==200

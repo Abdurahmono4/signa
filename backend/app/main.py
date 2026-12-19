@@ -230,7 +230,7 @@ def reusable_export(digest, ext, model):
                 or (job.get('kind') == 'video' and job.get('panel_revision') != PANEL_REVISION)
                 or settings.get('close_panel') != (job.get('kind') == 'video')
                 or settings.get('size') != (.30 if job.get('kind') == 'video' else .40)
-                or settings.get('motion_revision') != 'finger-reference-v11'
+                or settings.get('motion_revision') != 'portrait-v12'
                 or settings.get('capture_quality') != 'high'
                 or settings.get('appearance') != 'navy-v1' or settings.get('engine') != 'neural'):
             continue
@@ -243,7 +243,7 @@ def reusable_export(digest, ext, model):
 @app.post('/api/upload',status_code=201)
 async def upload(file:UploadFile, reuse_model:Literal['small','base','tiny']|None=None):
     ext=Path(file.filename or '').suffix.lower()
-    if ext not in ['.mp4','.mov','.webm','.mp3','.wav','.m4a','.ogg','.flac']:raise HTTPException(415,'Media formati qo‘llanmaydi.')
+    if ext not in ['.mp4','.mov','.webm']:raise HTTPException(415,'Faqat MP4, MOV yoki WebM video yuklang.')
     id=uuid.uuid4().hex;folder=STORE/id;folder.mkdir();path=folder/f'input{ext}';size=0
     try:
         digest = hashlib.sha256()
@@ -255,7 +255,7 @@ async def upload(file:UploadFile, reuse_model:Literal['small','base','tiny']|Non
                 out.write(chunk)
         if reuse_model:
             cached = reusable_export(digest.hexdigest(), ext, reuse_model)
-            if cached:
+            if cached and cached.get('kind') == 'video':
                 path.unlink()
                 folder.rmdir()
                 return await asyncio.to_thread(how2sign.refresh_human_timing,cached)
@@ -263,8 +263,9 @@ async def upload(file:UploadFile, reuse_model:Literal['small','base','tiny']|Non
         duration=float(info['format']['duration'])
         if not 0<duration<=1200:raise HTTPException(422,'Media 20 daqiqadan oshmasin.')
         if not any(s['codec_type']=='audio' for s in info['streams']):raise HTTPException(422,'Audio yo‘lagi topilmadi.')
-        kind='video' if any(s['codec_type']=='video' and not s.get('disposition',{}).get('attached_pic') for s in info['streams']) else 'audio'
-        job={'id':id,'name':Path(file.filename or 'media').name,'ext':ext,'kind':kind,'duration':duration,'status':'uploaded','progress':0,'phase':'Yuklandi','source_sha256':digest.hexdigest(),'segments':[],'translation':None,'error':None}
+        if not any(s['codec_type']=='video' and not s.get('disposition',{}).get('attached_pic') for s in info['streams']):
+            raise HTTPException(422,'Video tasviri topilmadi. Ovozli video yuklang.')
+        job={'id':id,'name':Path(file.filename or 'media').name,'ext':ext,'kind':'video','duration':duration,'status':'uploaded','progress':0,'phase':'Yuklandi','source_sha256':digest.hexdigest(),'segments':[],'translation':None,'error':None}
         save_job(job);return job
     except (ValueError,KeyError) as e:
         shutil.rmtree(folder);raise HTTPException(422,'Media fayli yaroqsiz yoki davomiyligi aniqlanmadi.') from e
@@ -312,7 +313,7 @@ def transcribe_job(id,model_name,language='en',token=None):
             return
         audio=decode_speech_audio(STORE/id/f"input{job['ext']}")
         if audio is None:
-            write(status='failed',phase='Nutq topilmadi',progress=100,segments=[],translation=None,error='Faylda ovoz yo‘q. Nutq bor audio yoki video yuklang.')
+            write(status='failed',phase='Nutq topilmadi',progress=100,segments=[],translation=None,error='Faylda ovoz yo‘q. Nutq bor video yuklang.')
             return
         from faster_whisper import WhisperModel
         if model_name not in models:models[model_name]=WhisperModel(model_name,device='cpu',compute_type='int8',cpu_threads=6,num_workers=1)
@@ -326,7 +327,7 @@ def transcribe_job(id,model_name,language='en',token=None):
             write(progress=min(85,10+int(75*seg.end/job['duration'])),segments=result)
         check(id)
         if not result:
-            write(status='failed',phase='Nutq topilmadi',progress=100,segments=[],translation=None,error='Faylda tushunarli nutq aniqlanmadi. Nutq bor audio yoki video bilan qayta urinib ko‘ring.')
+            write(status='failed',phase='Nutq topilmadi',progress=100,segments=[],translation=None,error='Faylda tushunarli nutq aniqlanmadi. Nutq bor video bilan qayta urinib ko‘ring.')
             return
         sequence=how2sign.translate_asl('',result,job['duration']) if language=='en' else translate('',result,signs())
         write(status='ready',phase='Matn va qamrov tayyor',progress=100,segments=result,translation=sequence)
@@ -384,7 +385,7 @@ def cancel(id:str,data:RenderSessionRequest|None=None):
     return job
 class RenderSettings(BaseModel):
     avatar_model:Literal['legacy','rocketbox']='legacy'
-    motion_revision:Literal['arm-reference-v2','relaxed-idle-v3','bounded-cadence-v4','signing-frame-v5','jaw-retarget-v6','aligned-motion-v7','adaptive-cadence-v8','wrist-transition-v9','rest-transition-v10','finger-reference-v11']|None=None
+    motion_revision:Literal['arm-reference-v2','relaxed-idle-v3','bounded-cadence-v4','signing-frame-v5','jaw-retarget-v6','aligned-motion-v7','adaptive-cadence-v8','wrist-transition-v9','rest-transition-v10','finger-reference-v11','portrait-v12']|None=None
     appearance:Literal['navy-v1']|None=None
     close_panel:bool=False
     native_human:bool=False
@@ -421,7 +422,7 @@ def render_start(id:str,settings:RenderSettings):
         neural_summary={key:motion_plan.get(key,0) for key in ['generated_phrases','unsupported_phrases','caption_words','total_words']}
         neural_summary['partial']=bool(neural_summary['unsupported_phrases'])
     render_fps=24 if settings.avatar_model=='rocketbox' else FPS
-    if settings.avatar_model=='rocketbox' and settings.motion_revision in ('adaptive-cadence-v8','wrist-transition-v9','rest-transition-v10','finger-reference-v11'):
+    if settings.avatar_model=='rocketbox' and settings.motion_revision in ('adaptive-cadence-v8','wrist-transition-v9','rest-transition-v10','finger-reference-v11','portrait-v12'):
         render_fps=rocketbox_capture_fps(motion_plan.get('items', []))
     count=math.ceil(job['duration']*scale*render_fps)
     # Claim a session only after validation; two tabs must not both start from

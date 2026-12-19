@@ -1,8 +1,8 @@
 # SignBridge UZ
 
-Inglizcha audio/video → vaqtli matn → tajribaviy ASL avatar ijrosi → H.264/AAC MP4. Mahalliy CPU prototipi; React/TypeScript/Vite/R3F, FastAPI, Faster-Whisper small INT8, MaDiS, SQLite va FFmpeg ishlatiladi.
+Inglizcha video → vaqtli matn → tajribaviy ASL avatar ijrosi → H.264/AAC MP4. Mahalliy CPU prototipi; React/TypeScript/Vite/R3F, FastAPI, Faster-Whisper small INT8, MaDiS, SQLite va FFmpeg ishlatiladi.
 
-Oddiy interfeys: **Video yoki audio yuklash → avatar ijrosini ko‘rish → MP4 tayyorlash → yuklab olish**. Asosiy video chapda, hozirgi Rocketbox ayol avatari o‘ngda; audio natijasida avatar markazda. Ichki dataset sonlari va tadqiqot boshqaruvlari oddiy sahifada yo‘q.
+Oddiy interfeys: **Ovozli video yuklash (MP4, MOV, WebM) → avatar ijrosini ko‘rish → MP4 tayyorlash → yuklab olish**. Asosiy video chapda, hozirgi Rocketbox ayol avatari o‘ngda. Videoning ovozi saqlanadi. Ichki dataset sonlari va tadqiqot boshqaruvlari oddiy sahifada yo‘q.
 
 Model bir iborani qabul qilmasa, o‘sha iboraning matni/subtitri saqlanadi va qisman natija deb ko‘rsatiladi. Bu tasdiqlangan yoki xatosiz ASL tarjimasi emas. Model qo‘l/yuz mosligi va tushunarlilik uchun kar foydalanuvchilar hamda ASL mutaxassisi bahosini talab qiladi. O‘zbekiston imo-ishora tili ushbu rejim emas.
 

@@ -42,11 +42,11 @@ def test_review_persistence_audit_and_rejected_exclusion(tmp_path,monkeypatch):
 def test_paced_export_has_real_extended_video_and_audio(monkeypatch,avatar_model,expected_fps,dimensions,quality):
     from scripts.smoke_pipeline import png
     import av,numpy as np
-    fixture=STORE/'paced-tone.wav'
-    subprocess.run([binary('ffmpeg'),'-y','-v','error','-f','lavfi','-i','sine=frequency=440:sample_rate=16000','-t','1',str(fixture)],check=True)
+    fixture=STORE/'paced-tone.mp4'
+    subprocess.run([binary('ffmpeg'),'-y','-v','error','-f','lavfi','-i','sine=frequency=440:sample_rate=16000','-f','lavfi','-i','color=black:s=320x180','-t','1',str(fixture)],check=True)
     monkeypatch.setattr(neural_api,'plan',lambda id:{'timing_scale':2})
     with TestClient(app) as client:
-        with fixture.open('rb') as f:r=client.post('/api/upload',files={'file':('paced-tone.wav',f)})
+        with fixture.open('rb') as f:r=client.post('/api/upload',files={'file':('paced-tone.mp4',f)})
         job=r.json();id=job['id'];job.update(status='ready',segments=[],translation={'items':[]});save_job(job)
         session=client.post(f'/api/jobs/{id}/render/start',json={'engine':'neural','avatar_model':avatar_model,'subtitles':False,'capture_quality':quality}).json()
         assert session['frames']==expected_fps*2 and session['fps']==expected_fps
