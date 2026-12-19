@@ -36,6 +36,20 @@ class CorrectedWindow:
     end: float
 
 
+def _needs_recut(original, revised):
+    """Guard against a short overlap hiding most of the actual sign.
+
+    Measure both the missing signing time and unrelated footage. Allow
+    sub-half-second boundary drift when the clips still share frames.
+    This is a timing heuristic, not linguistic validation.
+    """
+    overlap = min(original[3], revised[3]) - max(original[2], revised[2])
+    if overlap <= 0:
+        return True
+    longer = max(original[3] - original[2], revised[3] - revised[2])
+    return overlap * 2 < longer - 1e-9 and longer - overlap >= .5 - 1e-9
+
+
 @lru_cache(maxsize=6)
 def _comparison(original, revised, original_stat, revised_stat):
     first = _windows(original, 'START', 'END')
@@ -45,7 +59,7 @@ def _comparison(original, revised, original_stat, revised_stat):
         a, b = first[name], second[name]
         if a is None or b is None or a[:2] != b[:2]:
             correction = None
-        elif min(a[3], b[3]) <= max(a[2], b[2]):
+        elif _needs_recut(a, b):
             correction = CorrectedWindow(name, b[0], b[1], b[2], b[3])
         else:
             continue

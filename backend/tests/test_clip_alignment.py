@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import how2sign, realigned_clips
 from backend.app.clip_alignment import original_clip_conflicts
-from backend.app.core import binary, get_job, save_job
+from backend.app.core import binary, get_job, initialize, save_job
 from backend.app.main import app
 
 
@@ -51,16 +51,18 @@ def test_disjoint_both_splits_original_fallback_and_review(disjoint, monkeypatch
         archive.writestr(name + '.mp4', b'original-clip-must-never-be-read')
     assert how2sign.translate_asl(record['text'])['coverage'] == 0
     assert not (base / 'train-cache').exists()
-    # Merely touching endpoints shares zero frames. A genuinely overlapping interval
-    # retains the earlier unreviewed workflow and is not called manually realigned.
+    # Touching endpoints share no frames. Small shifts with some overlap are tolerated.
     timings(base, 'val', name, record['text'], (0, .5), (.5, .9))
     assert record['id'] in original_clip_conflicts(base, 'val')
     timings(base, 'val', name, record['text'], (0, .5), (.4, .9))
     assert record['id'] not in original_clip_conflicts(base, 'val')
 
 
-def test_realigned_source_plays_correct_frames_and_inherits_no_review(disjoint, monkeypatch):
-    base, _, original = disjoint
+@pytest.mark.parametrize("old", [(0, .5), (.75, 1.25)])
+def test_realigned_source_plays_correct_frames_and_inherits_no_review(disjoint, monkeypatch, old):
+    base, name, original = disjoint
+    initialize()
+    timings(base, 'val', name, original['text'], old, (1.1, 1.9))
     video = base / 'fixture.mp4'
     subprocess.run([binary('ffmpeg'), '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=128x96:r=24:d=1',
                     '-f', 'lavfi', '-i', 'color=blue:s=128x96:r=24:d=1',
@@ -109,3 +111,22 @@ def test_incomplete_or_out_of_range_recording_falls_back(disjoint):
         archive.write(source, 'raw_videos/demo-rgb_front.mp4')
     assert how2sign.translate_asl(record['text'])['coverage'] == 0
     assert not list((base / 'realigned-cache').glob('*.mp4'))
+
+
+@pytest.mark.parametrize('old,new,conflict', [
+    ((15.22, 16.91), (13.80, 15.90), True),
+    ((39.18, 41.05), (40.49, 44.0), True),
+    ((1, 5), (2, 3), True),
+    ((2, 3), (1, 5), True),
+    ((0, 2), (1, 3), False),
+    ((0, .5), (.4, .9), False),
+    ((1, 2), (1, 2), False),
+])
+def test_partial_clip_boundaries(disjoint, old, new, conflict):
+    base, name, record = disjoint
+    timings(base, 'val', name, record['text'], old, new)
+    assert (record['id'] in original_clip_conflicts(base, 'val')) == conflict
+    if conflict:
+        assert how2sign.translate_asl(record['text'])['coverage'] == 0
+        record['verified'] = True
+        assert how2sign.translate_asl(record['text'])['items'][0]['video_url'] == '/original'
