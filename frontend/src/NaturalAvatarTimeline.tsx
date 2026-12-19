@@ -37,7 +37,7 @@ function PortraitCamera(){
  return null;
 }
 type Capture=(time:number)=>Promise<Blob>;
-function Woman({items,time,onCapture}:{items:Interval[];time:number;onCapture:(capture:Capture|null)=>void}){
+function Woman({items,time,onCapture,panel}:{panel:boolean;items:Interval[];time:number;onCapture:(capture:Capture|null)=>void}){
  const latestTime=useRef(time);latestTime.current=time;
  const source=useLoader(GLTFLoader,'/assets/avatars/rocketbox-female-01/female.glb');
  const {invalidate,gl,scene,camera}=useThree();
@@ -82,8 +82,9 @@ function Woman({items,time,onCapture}:{items:Interval[];time:number;onCapture:(c
  useEffect(()=>()=>{playback.dispose();mixer.uncacheClip(idle)},[idle,mixer,playback]);
  useEffect(()=>()=>{for(const c of clips.values())mixer.uncacheClip(c)},[clips,mixer]);
  useEffect(()=>{
-  const width=1024,height=768;
+  const width=panel?576:1024,height=768;
   const exportCamera=new THREE.PerspectiveCamera(28,width/height,.1,100);positionAvatarCamera(exportCamera);
+  if(panel)exportCamera.setViewOffset(1024,height,(1024-width)/2,0,width,height);
   const target=new THREE.WebGLRenderTarget(width,height,{samples:Math.min(4,gl.capabilities.maxSamples)});
   target.texture.colorSpace=THREE.SRGBColorSpace;
   const pixels=new Uint8Array(width*height*4),canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
@@ -95,22 +96,22 @@ function Woman({items,time,onCapture}:{items:Interval[];time:number;onCapture:(c
    try{
     gl.setRenderTarget(target);gl.setClearColor(0,0);gl.clear();model.traverse(n=>{if(n instanceof THREE.SkinnedMesh)n.skeleton.update()});gl.render(scene,exportCamera);
     gl.readRenderTargetPixels(target,0,0,width,height,pixels);
-   }finally{gl.setRenderTarget(previous);gl.setClearColor(color,alpha);sample(latestTime.current);invalidate()}
+   }finally{gl.setRenderTarget(previous);gl.setClearColor(color,alpha);sample(latestTime.current)}
    let visible=0;for(let i=3;i<pixels.length;i+=4)if(pixels[i]>32)visible++;
    if(visible<5000)throw Error(`Avatar kadrda ko‘rinmay qoldi (${at.toFixed(2)} s). Eksport to‘xtatildi.`);
    for(let y=0;y<height;y++)image.data.set(pixels.subarray((height-1-y)*width*4,(height-y)*width*4),y*width*4);
    ctx.putImageData(image,0,0);
    return await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('PNG kadr olinmadi.')),'image/png'));
   });return()=>{onCapture(null);target.dispose()};
- },[sample,gl,scene,camera,invalidate,onCapture]);
+ },[sample,gl,scene,camera,panel,onCapture]);
  return <primitive object={model}/>;
 }
 /** The offline comprehension study uses the same scene and capture function as MP4 export. */
-export function AvatarStage({items,time,angle=0,onCapture}:{
+export function AvatarStage({items,time,angle=0,onCapture,panel=false}:{panel?:boolean;
  items:Interval[];time:number;angle?:number;onCapture:(capture:Capture|null)=>void
 }){
  const portrait=useMemo(()=>{const c=new THREE.PerspectiveCamera(28,4/3,.1,100);positionAvatarCamera(c);return c},[]);
- return <div style={{width:'100%',aspectRatio:'4 / 3',maxWidth:640,margin:'auto',background:'#111318',borderRadius:14,overflow:'hidden'}}><Canvas frameloop="demand" camera={portrait} dpr={[1,2]}><PortraitCamera/><ambientLight intensity={0.75}/><hemisphereLight args={['#fff8ef','#99a6bb',1.0]}/><directionalLight position={[-2,3,4]} intensity={2.1}/><directionalLight position={[2,1,2]} intensity={0.7}/><Suspense fallback={null}><group rotation={[0,angle,0]}><Woman items={items} time={time} onCapture={onCapture}/></group></Suspense></Canvas></div>;
+ return <div style={{width:'100%',aspectRatio:'4 / 3',maxWidth:640,margin:'auto',background:'#111318',borderRadius:14,overflow:'hidden'}}><Canvas frameloop="demand" camera={portrait} dpr={[1,2]}><PortraitCamera/><ambientLight intensity={0.75}/><hemisphereLight args={['#fff8ef','#99a6bb',1.0]}/><directionalLight position={[-2,3,4]} intensity={2.1}/><directionalLight position={[2,1,2]} intensity={0.7}/><Suspense fallback={null}><group rotation={[0,angle,0]}><Woman panel={panel} items={items} time={time} onCapture={onCapture}/></group></Suspense></Canvas></div>;
 }
 export default function NaturalAvatarTimeline({jobId,autoPrepare=false,autoExport=false,onExportStart,onBusy,onJobChanged,onTime,seekRequest,compact=false,forceNewRender=false}:{jobId?:string;autoExport?:boolean;onExportStart?:()=>void;forceNewRender?:boolean;autoPrepare?:boolean;onBusy?:(busy:boolean)=>void;onJobChanged?:()=>void|Promise<void>;onTime?:(time:number)=>void;seekRequest?:{time:number;nonce:number};compact?:boolean}){
  const [researchBusy,setResearchBusy]=useState(false);
@@ -245,7 +246,7 @@ export default function NaturalAvatarTimeline({jobId,autoPrepare=false,autoExpor
   return()=>c.abort();
  },[jobId,autoPrepare]);
  const mediaEvents={onLoadedMetadata:(e:React.SyntheticEvent<HTMLMediaElement>)=>{e.currentTarget.playbackRate=previewRate/scale},onPlay:()=>setPlaying(true),onPause:()=>setPlaying(false),onEnded:()=>{setPlaying(false);setTime(duration)},onTimeUpdate:(e:React.SyntheticEvent<HTMLMediaElement>)=>setTime(e.currentTarget.currentTime*scale),onError:()=>{setPlaying(false);setError('Asl media ochilmadi.')}};
- const modelView=<Boundary key={jobId||'empty'}><AvatarStage items={items} time={time} angle={angle} onCapture={onCapture}/></Boundary>;
+ const modelView=<Boundary key={jobId||'empty'}><AvatarStage panel={media?.kind==='video'} items={items} time={time} angle={angle} onCapture={onCapture}/></Boundary>;
  if(compact)return <section className="card focused-result"><div className="focused-result-heading"><h2>{exportResult?'Video tayyor':'Avatar ijrosi'}</h2>{exportResult&&<a className="primary" href={`/api/jobs/${jobId}/download?v=${exportResult}`}>MP4 yuklab olish ↓</a>}</div>
  <div className={exportResult?'focused-capture-only':'focused-preview'}>{media?.kind==='video'&&!exportResult&&<div className="focused-source"><video controls playsInline src={`/api/jobs/${jobId}/media`} ref={m=>{el.current=m}} {...mediaEvents}/></div>}<div className="focused-avatar">{modelView}</div></div>
  {exportResult?<ResultVideo className="focused-final" src={`/api/jobs/${jobId}/result?v=${exportResult}`}/>:<>{media?.kind==='audio'&&<audio className="focused-audio" controls src={`/api/jobs/${jobId}/media`} ref={m=>{el.current=m}} {...mediaEvents}/>}<div className="actions">{items.length>0&&<button disabled={exporting} onClick={toggle}>{playing?'Pauza':'Ijro etish'}</button>}<button className="primary" disabled={!captureReady||!items.length||loading||generating||exporting} onClick={exportVideo}>{canResume&&!exporting?'MP4 eksportini davom ettirish':'MP4 tayyorlash'}</button>{loading&&<button onClick={cancelLoading}>Bekor qilish</button>}{generating&&<button onClick={cancelGeneration}>Bekor qilish</button>}{exporting&&<button onClick={()=>exportAbort.current?.abort()}>Bekor qilish</button>}</div></>}

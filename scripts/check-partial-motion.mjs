@@ -65,7 +65,7 @@ assert.equal(plan.generated_phrases,intervals.length);assert.equal(plan.unsuppor
 const wristNames=['Bip01_L_Hand','Bip01_R_Hand'];
 let changedGaps=0,oldMeters=0,newMeters=0;
 for(let i=1;i<intervals.length;i++){
- const prev=intervals[i-1],next=intervals[i],begin=Math.min(prev.end,prev.start+prev.duration/.85);
+ const prev=intervals[i-1],next=intervals[i],begin=prev.end;
  const gap=next.start-begin;
  if(gap<=.48||gap>.9||next.blockedBefore)continue;
  changedGaps++;

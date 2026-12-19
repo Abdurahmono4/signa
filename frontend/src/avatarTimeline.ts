@@ -1,7 +1,6 @@
 export type MotionInterval={start:number;end:number;duration:number;blockedBefore?:boolean};
-// Do not stretch a short decoded movement into several seconds of slow motion.
-// Speech slots stay intact; unused time is a presentation pause, never a loop.
-export function motionEnd(item:MotionInterval){return Math.min(item.end,item.start+item.duration/.85)}
+// Map all decoded poses continuously onto the allocated phrase, without looping.
+export function motionEnd(item:MotionInterval){return item.end}
 export function motionAt<T extends MotionInterval>(items:readonly T[],time:number):{item:T;localTime:number}|null{
  if(!Number.isFinite(time)||time<0)return null;
  const item=items.find(i=>time>=i.start&&time<motionEnd(i));

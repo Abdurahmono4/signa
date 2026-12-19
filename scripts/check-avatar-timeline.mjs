@@ -29,14 +29,14 @@ assert.equal(presentationAt([],0).from,null);
 console.log('Timeline: gaps, exact boundaries, native-motion pacing, overlap and malformed timing checks passed.');
 
 const slow=[{start:10,end:16,duration:2}];
-assert.ok(Math.abs(motionAt(slow,11).localTime-.85)<1e-10);
-assert.equal(motionAt(slow,13),null);
-assert.equal(presentationAt(slow,13).from,null);
+assert.ok(Math.abs(motionAt(slow,11).localTime-1/3)<1e-10);
+assert.equal(motionAt(slow,13).localTime,1);
+assert.equal(presentationAt(slow,13).from.item,slow[0]);
 let last=-1;
-for(let t=10;t<10+2/.85;t+=.01){const p=motionAt(slow,t);assert.ok(p.localTime>last);last=p.localTime}
+for(let t=10;t<16;t+=.01){const p=motionAt(slow,t);assert.ok(p.localTime>last);last=p.localTime}
 assert.ok(last>1.99,'Final source frames retained without looping');
-assert.ok(presentationAt(slow,10+2/.85+.12).from,'Fade after active window');
-console.log('Bounded cadence, final frames, no loop, neutral gap: PASS');
+assert.ok(presentationAt(slow,16+.12).from,'Fade after active window');
+console.log('Full phrase cadence, final frames, no loop, neutral gap: PASS');
 
 const medium=[{start:0,end:1,duration:1},{start:1.8,end:3,duration:1}];
 const bridge=presentationAt(medium,1.4);

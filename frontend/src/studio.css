@@ -27,9 +27,9 @@
 
 .focused-preview:has(.focused-source) > .focused-avatar { overflow: hidden; }
 .focused-preview:has(.focused-source) .focused-avatar > div {
-  width: 133.3333% !important;
+  width: 191.6667% !important;
   max-width: none !important;
-  margin-left: -16.6667% !important;
+  margin-left: -45.83335% !important;
 }
 .streamlined .work-card:has(.drop) { max-width: 860px; margin-inline: auto; }
 

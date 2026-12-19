@@ -5,7 +5,7 @@ from fastapi import APIRouter,HTTPException
 from fastapi.responses import FileResponse
 from .core import ROOT,STORE,get_job
 from . import neural_engine as engine
-from .timing import motion_time_scale
+from .timing import allocate_speech_pauses, motion_time_scale
 from . import neural_preflight
 from .neural_limits import limits,check_chunks
 router=APIRouter(prefix='/api')
@@ -56,10 +56,10 @@ def plan(id:str):
                       'reason':'ML yaratgan tajribaviy 3D harakat; lingvistik tasdiqsiz' if clip else 'Mos avatar ijrosi yo‘q; subtitr bilan beriladi' if item.get('status')=='unsupported' else 'Nutq pauzasi',
                       'unsupported':item.get('status')=='unsupported',
                       'verified':False,'generated':bool(clip)})
+    allocate_speech_pauses(items)
     try:scale=motion_time_scale(items)
     except ValueError as e:raise HTTPException(422,str(e))
     for item in items:
-        item.update(source_start=item['start'],source_end=item['end'])
         item['start']*=scale;item['end']*=scale
     return {'items':items,'coverage':0,'supported_words':0,'total_words':raw['total_words'],
             'timing_scale':scale,'output_duration':row.get('duration',raw.get('media_duration',0))*scale,

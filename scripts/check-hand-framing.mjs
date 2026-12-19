@@ -35,7 +35,7 @@ for(const dir of process.argv.slice(2)){
    for(const b of hands){
     v.setFromMatrixPosition(b.matrixWorld).project(camera);
     bounds.expandByPoint(v);
-    if(Math.abs(v.x)>.64||Math.abs(v.y)>1)outside=true;
+    if(Math.abs(v.x)>.52||Math.abs(v.y)>1)outside=true;
     if(b.name.endsWith('Finger2')){
      const wrist=new THREE.Vector3().setFromMatrixPosition(b.parent.matrixWorld).project(camera);
      span+=Math.hypot((v.x-wrist.x)*512,(v.y-wrist.y)*384);

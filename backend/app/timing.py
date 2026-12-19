@@ -1,4 +1,27 @@
 """Deterministic global pacing: preserve every frame instead of rushing long signs."""
+def allocate_speech_pauses(items):
+    """Extend a short sign into adjacent silence, never across other speech."""
+    for item in items:
+        item.update(source_start=item['start'], source_end=item['end'])
+    for i, item in enumerate(items):
+        if not item.get('supported'):
+            continue
+        missing = (item.get('duration_ms') or 0) / 1000 - (item['end'] - item['start'])
+        for j, edge, boundary, direction in ((i+1, 'end', 'start', 1), (i-1, 'start', 'end', -1)):
+            if missing <= 0 or not 0 <= j < len(items):
+                continue
+            pause = items[j]
+            if pause.get('supported') or pause.get('unsupported') or pause.get('text'):
+                continue
+            if abs(pause[boundary] - item[edge]) > .001:
+                continue
+            # Leave room to transition between poses. Prefer trailing silence.
+            extra = min(missing, max(0., pause['end'] - pause['start'] - .16))
+            item[edge] += direction * extra
+            pause[boundary] = item[edge]
+            missing -= extra
+
+
 def motion_time_scale(items,max_rate=1.25):
     required=1.
     for item in items:

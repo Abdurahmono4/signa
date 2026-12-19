@@ -230,7 +230,7 @@ def reusable_export(digest, ext, model):
                 or (job.get('kind') == 'video' and job.get('panel_revision') != PANEL_REVISION)
                 or settings.get('close_panel') != (job.get('kind') == 'video')
                 or settings.get('size') != (.30 if job.get('kind') == 'video' else .40)
-                or settings.get('motion_revision') != 'portrait-v12'
+                or settings.get('motion_revision') != 'paced-panel-v13'
                 or settings.get('capture_quality') != 'high'
                 or settings.get('appearance') != 'navy-v1' or settings.get('engine') != 'neural'):
             continue
@@ -385,7 +385,7 @@ def cancel(id:str,data:RenderSessionRequest|None=None):
     return job
 class RenderSettings(BaseModel):
     avatar_model:Literal['legacy','rocketbox']='legacy'
-    motion_revision:Literal['arm-reference-v2','relaxed-idle-v3','bounded-cadence-v4','signing-frame-v5','jaw-retarget-v6','aligned-motion-v7','adaptive-cadence-v8','wrist-transition-v9','rest-transition-v10','finger-reference-v11','portrait-v12']|None=None
+    motion_revision:Literal['arm-reference-v2','relaxed-idle-v3','bounded-cadence-v4','signing-frame-v5','jaw-retarget-v6','aligned-motion-v7','adaptive-cadence-v8','wrist-transition-v9','rest-transition-v10','finger-reference-v11','portrait-v12','paced-panel-v13']|None=None
     appearance:Literal['navy-v1']|None=None
     close_panel:bool=False
     native_human:bool=False
@@ -422,7 +422,7 @@ def render_start(id:str,settings:RenderSettings):
         neural_summary={key:motion_plan.get(key,0) for key in ['generated_phrases','unsupported_phrases','caption_words','total_words']}
         neural_summary['partial']=bool(neural_summary['unsupported_phrases'])
     render_fps=24 if settings.avatar_model=='rocketbox' else FPS
-    if settings.avatar_model=='rocketbox' and settings.motion_revision in ('adaptive-cadence-v8','wrist-transition-v9','rest-transition-v10','finger-reference-v11','portrait-v12'):
+    if settings.avatar_model=='rocketbox' and settings.motion_revision in ('adaptive-cadence-v8','wrist-transition-v9','rest-transition-v10','finger-reference-v11','portrait-v12','paced-panel-v13'):
         render_fps=rocketbox_capture_fps(motion_plan.get('items', []))
     count=math.ceil(job['duration']*scale*render_fps)
     # Claim a session only after validation; two tabs must not both start from
@@ -454,6 +454,11 @@ class ResumeRenderRequest(RenderSettings):
 
 def frame_size(job):
     settings=job.get('settings',{})
+    if (settings.get('motion_revision') == 'paced-panel-v13' and settings.get('close_panel')
+            and settings.get('avatar_model') == 'rocketbox' and settings.get('size') == .30
+            and settings.get('layout') == 'side_by_side' and settings.get('capture_quality') == 'high'
+            and job.get('kind') == 'video'):
+        return (576,768)
     return ((1024,768) if settings.get('capture_quality')=='high' else (512,384)) if settings.get('avatar_model')=='rocketbox' else (384,512)
 
 @app.post('/api/jobs/{id}/render/resume')
@@ -530,10 +535,10 @@ PANEL_REVISION = 'hands-v1'
 
 
 def signing_panel_size(width: int, panel_width: int) -> tuple[int,int]:
-    """Keep the 4:3 capture and at least 64% of its horizontal field of view."""
+    """Keep the 4:3 capture and at least 52% of its horizontal field of view."""
     # A fixed scale across frames avoids pumping during rapid hand movements.
     # Use even dimensions for YUV420, with an aligned center crop.
-    target = min(width * .46, panel_width / .64)
+    target = min(width * .575, panel_width / .52)
     figure = panel_width + max(0, int((target - panel_width) / 4)) * 4
     return figure, round(figure * .75 / 2) * 2
 
@@ -572,6 +577,9 @@ def render_job(id,token=None):
             figure_width = aw
             if settings.get('avatar_model') == 'rocketbox' and settings.get('close_panel'):
                 figure_width, avatar_h = signing_panel_size(w, aw)
+                if frame_size(job) == (576,768):
+                    # Browser already removed the invisible margins of the 1024px view.
+                    figure_width = max(aw, round(figure_width * 576 / 1024 / 2) * 2)
             graph=f'[{base}]scale={main_width}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:({main_width}-iw)/2:(oh-ih)/2:color=black,setsar=1[bg];[{ai}:v]scale={figure_width}:{avatar_h},crop={aw}:ih[av];[bg][av]overlay={main_width}:(H-h)/2:eof_action=repeat'
         else:
             graph=f'[{base}]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1[bg];[{ai}:v]scale={aw}:-1[av];[bg][av]overlay={x}:H-h-24:eof_action=repeat'
