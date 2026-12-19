@@ -51,6 +51,16 @@ function Woman({items,time,onCapture,panel}:{panel:boolean;items:Interval[];time
    // The body atlas shares one material for skin, denim and rose fabric.
    // Select fabric by its rose hue, preserving the atlas folds and seams.
    shirt.onBeforeCompile=shader=>{
+    // Bind-pose Z is height in centimetres on this Rocketbox mesh. The
+    // outstretched arms stay visible even when a wrist moves below the waist.
+    shader.vertexShader='varying float torsoMask;\n'+shader.vertexShader.replace('#include <begin_vertex>', `
+     #include <begin_vertex>
+     torsoMask=max(position.z-99.0,abs(position.x)-23.0);
+    `);
+    shader.fragmentShader='varying float torsoMask;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>', `
+     #include <clipping_planes_fragment>
+     if(torsoMask<0.0) discard;
+    `);
     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>', `
      #include <map_fragment>
      vec3 fabric = diffuseColor.rgb;
@@ -142,7 +152,7 @@ export default function NaturalAvatarTimeline({jobId,autoPrepare=false,autoExpor
    setGeneration(state.status==='ready'?'ML harakati tayyor':state.status==='failed'?'ML hisoblashda xato':state.status==='cancelled'?'ML bekor qilindi':state.phase==='loading_model'?'Avatar modeli yuklanmoqda…':state.total_segments>0?`Avatar ijrosi: ${state.completed_segments||0} / ${state.total_segments} ibora tayyor`:`Avatar ijrosi tayyorlanmoqda · ${state.progress||0}%`);
    if(neuralPollAction(state.status)==='load'){setGenerating(false);void load();return}
    if(neuralPollAction(state.status)==='retry'){setGenerating(false);retryAction.current='generate';setError(state.error||'Avatar hisoblash to‘xtagan. Qayta urinib ko‘ring.');return}
-   timer=setTimeout(poll,2000);
+   timer=setTimeout(poll,350);
   }catch(e){if(!c.signal.aborted){setError(String(e));setGenerating(false)}}};void poll();return()=>{c.abort();clearTimeout(timer)};
  },[jobId,generating]);
  useEffect(()=>{if(!playing)return;let f=0;const start=performance.now(),from=time;const tick=()=>{const next=el.current?el.current.currentTime*scale:from+(performance.now()-start)/1000*previewRate;setTime(Math.min(duration,next));if(next>=duration){setPlaying(false);return}f=requestAnimationFrame(tick)};f=requestAnimationFrame(tick);return()=>cancelAnimationFrame(f)},[playing,scale,duration,previewRate]);
@@ -218,7 +228,7 @@ export default function NaturalAvatarTimeline({jobId,autoPrepare=false,autoExpor
     const state=await call('');assertExportOwnership(state,session.token);setExportPercent(80+Math.round(Math.max(0,Math.min(100,Number(state.progress)||0))*.2));setExportProgress(`${state.phase} · ${state.progress}%`);
     if(state.status==='done'){setExportResult(session.token);setMedia(previous=>previous?{...previous,settings:state.settings}:previous);try{await onJobChanged?.()}catch{setError('Video tayyor. Holatni yangilash uchun sahifani qayta oching.');retryAction.current='load'}break}
     if(['failed','cancelled'].includes(state.status))throw Error(state.error||'Eksport bekor qilindi.');
-    await waitForRetry(1000,c.signal);
+    await waitForRetry(200,c.signal);
    }
   }catch(e){if(started&&sessionToken&&c.signal.aborted)await fetch(`/api/jobs/${jobId}/cancel`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:sessionToken}),signal:requestSignal(undefined,10000)}).catch(()=>{});if(c.signal.aborted)setMedia(previous=>previous?{...previous,status:'cancelled',resume_frames:false}:previous);if(finishRequested&&!c.signal.aborted)retryAction.current='load';setError(c.signal.aborted?'Eksport bekor qilindi.':finishRequested?'Eksport holatini olishda xato. Serverdagi ish bekor qilinmadi; holatni qayta tekshiring. '+String(e):String(e));await Promise.resolve(onJobChanged?.()).catch(()=>{})}
   finally{exportAbort.current=null;setExporting(false);setTime(0);if(el.current)el.current.currentTime=0}

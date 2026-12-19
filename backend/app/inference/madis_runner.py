@@ -195,29 +195,11 @@ def _qwen_directory(root: Path):
     raise FileNotFoundError('Extract the official Qwen3-0.6B-Base-en-zh-de.zip into assets/.')
 
 
-def run(request: dict, output: Path, root: Path):
-    batched = 'segments' in request
-    segments = request.get('segments') if batched else [{'id': '0', 'text': request.get('text')}]
-    if not isinstance(segments, list) or not 1 <= len(segments) <= 512:
-        raise ValueError('Provide 1–512 text segments.')
-    ids = set()
-    for index, segment in enumerate(segments):
-        if not isinstance(segment, dict) or not isinstance(segment.get('text'), str):
-            raise ValueError('Each segment must be an object containing English text.')
-        segment['text'] = segment['text'].strip()
-        if not segment['text'] or len(segment['text']) > 1500 or len(segment['text'].split()) > 40:
-            raise ValueError('Each English segment must contain 1–40 words and at most 1500 characters; split longer text before inference.')
-        segment['id'] = str(segment.get('id', index))
-        if not segment['id'] or len(segment['id']) > 150 or segment['id'] in ids:
-            raise ValueError('Segment IDs must be unique nonempty strings of at most 150 characters.')
-        ids.add(segment['id'])
-    max_tokens = int(request.get('max_tokens', 100))
-    if not 4 <= max_tokens <= 100:
-        raise ValueError('max_tokens must be between 4 and 100.')
-    threads = int(request.get('threads', min(8, os.cpu_count() or 1)))
-    if not 1 <= threads <= 16:
-        raise ValueError('threads must be between 1 and 16.')
-    seed = int(request.get('seed', 1234))
+from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
+def load_runtime(root, threads, seed):
     source, assets = root / 'source', root / 'assets'
     _check_source(source)
     qwen = _qwen_directory(root)
@@ -264,6 +246,41 @@ def run(request: dict, output: Path, root: Path):
     mean, std = _load_stats(assets / 'mean.pt', torch), _load_stats(assets / 'std.pt', torch)
     if not torch.isfinite(mean).all() or not torch.isfinite(std).all():
         raise ValueError('Normalization values must be finite.')
+
+    return (torch, np, lm, body, left, right, mean, std, code_maps, stream_specs,
+            torch.get_rng_state(), np.random.get_state())
+
+
+def run(request: dict, output: Path, root: Path):
+    batched = 'segments' in request
+    segments = request.get('segments') if batched else [{'id': '0', 'text': request.get('text')}]
+    if not isinstance(segments, list) or not 1 <= len(segments) <= 512:
+        raise ValueError('Provide 1–512 text segments.')
+    ids = set()
+    for index, segment in enumerate(segments):
+        if not isinstance(segment, dict) or not isinstance(segment.get('text'), str):
+            raise ValueError('Each segment must be an object containing English text.')
+        segment['text'] = segment['text'].strip()
+        if not segment['text'] or len(segment['text']) > 1500 or len(segment['text'].split()) > 40:
+            raise ValueError('Each English segment must contain 1–40 words and at most 1500 characters; split longer text before inference.')
+        segment['id'] = str(segment.get('id', index))
+        if not segment['id'] or len(segment['id']) > 150 or segment['id'] in ids:
+            raise ValueError('Segment IDs must be unique nonempty strings of at most 150 characters.')
+        ids.add(segment['id'])
+    max_tokens = int(request.get('max_tokens', 100))
+    if not 4 <= max_tokens <= 100:
+        raise ValueError('max_tokens must be between 4 and 100.')
+    threads = int(request.get('threads', min(8, os.cpu_count() or 1)))
+    if not 1 <= threads <= 16:
+        raise ValueError('threads must be between 1 and 16.')
+    seed = int(request.get('seed', 1234))
+    started = time.perf_counter()
+    runtime = load_runtime(root, threads, seed)
+    (torch, np, lm, body, left, right, mean, std, code_maps, stream_specs,
+     torch_rng, numpy_rng) = runtime
+    # Reproduce the RNG state immediately after a fresh model initialization.
+    torch.set_rng_state(torch_rng)
+    np.random.set_state(numpy_rng)
     load_seconds = time.perf_counter() - started
     event('progress', stage='generating_motion', message='English text is being converted to continuous ASL motion.',
           model_load_seconds=round(load_seconds, 3))
@@ -368,6 +385,7 @@ def main():
     parser.add_argument('--text', help='English text, as an alternative to --request.')
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--model-root', type=Path, default=Path(__file__).resolve().parents[2] / 'models' / 'MaDiS')
+    parser.add_argument('--worker', action='store_true')
     parser.add_argument('--debug', action='store_true')
     args = parser.parse_args()
     try:
@@ -376,7 +394,13 @@ def main():
         request = json.loads(args.request.read_text(encoding='utf-8-sig')) if args.request else {'text': args.text}
         if not isinstance(request, dict):
             raise ValueError('The JSON request must be an object.')
-        run(request, args.output_dir.resolve(), args.model_root.resolve())
+        root = args.model_root.resolve()
+        run(request, args.output_dir.resolve(), root)
+        if args.worker:
+            # The parent owns this private pipe and closes it on idle timeout.
+            for line in sys.stdin:
+                task = json.loads(line)
+                run(task['request'], Path(task['output']).resolve(), root)
     except Exception as error:
         event('failed', code='neural_inference_failed', message=str(error))
         if args.debug:

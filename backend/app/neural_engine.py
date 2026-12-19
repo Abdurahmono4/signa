@@ -47,11 +47,63 @@ def stop_process(process):
         process.wait(timeout=10)
 
 
+_idle_worker = None
+
+
+def _release_worker(process, lines, base):
+    """Keep at most one serialized CPU worker between consecutive uploads."""
+    global _idle_worker
+    def expire():
+        global _idle_worker
+        with _guard:
+            if not _idle_worker or _idle_worker[0] is not process or _idle_worker[3] is not timer:
+                return
+            _idle_worker = None
+        process.stdin.close()
+
+    timer = threading.Timer(180, expire)
+    timer.daemon = True
+    with _guard:
+        _idle_worker = (process, lines, base, timer)
+    timer.start()
+
+
+def _acquire_worker(command, base, request, output):
+    global _idle_worker
+    with _guard:
+        idle, _idle_worker = _idle_worker, None
+    if idle:
+        process, lines, previous, timer = idle
+        timer.cancel()
+        if previous == base and process.poll() is None:
+            try:
+                process.stdin.write(json.dumps(dict(request=request, output=str(output))) + '\n')
+                process.stdin.flush()
+                return process, lines
+            except OSError:
+                pass
+        stop_process(process)
+    worker = subprocess.Popen([*command, '--worker'], stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
+        errors='replace', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    lines = queue.Queue()
+    def read_output():
+        for line in worker.stdout:
+            lines.put(line)
+    threading.Thread(target=read_output, daemon=True).start()
+    return worker, lines
+
+
 def shutdown():
+    global _idle_worker
     with _guard:
         for event in _cancel.values():
             event.set()
         processes = list(_processes.values())
+        if _idle_worker:
+            _idle_worker[3].cancel()
+            processes.append(_idle_worker[0])
+            _idle_worker = None
     for process in processes:
         stop_process(process)
 
@@ -313,15 +365,9 @@ def _generate(root, data, row, worker_lock, before_load, stop, unsupported_chunk
                            str(Path(__file__).resolve().parent / 'inference' / 'madis_runner.py'),
                            '--model-root', str(base.resolve()),
                            '--request', str(request), '--output-dir', str(out / 'motion'), '--debug']
-                process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, encoding='utf-8', errors='replace', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                process, lines = _acquire_worker(command, base, payload, out / 'motion')
                 with _guard:
                     _processes[key] = process
-                lines = queue.Queue()
-                def read_output():
-                    for line in process.stdout:
-                        lines.put(line)
-                threading.Thread(target=read_output, daemon=True).start()
                 started = time.monotonic()
                 log = []
                 failure_message = ''
@@ -343,12 +389,17 @@ def _generate(root, data, row, worker_lock, before_load, stop, unsupported_chunk
                             update(phase=event.get('stage', 'generating_motion'),
                                    completed_segments=completed,
                                    progress=min(95, max(5, round(5+90*completed/len(compatible)))))
+                        elif event.get('event') == 'completed':
+                            if process.poll() is None and not stop.is_set():
+                                _release_worker(process, lines, base)
+                                process = None
+                            break
                         elif event.get('event') == 'failed':
                             failure_message = str(event.get('message', ''))
                     except (ValueError, TypeError):
                         pass
                 (out / 'inference.log').write_text(''.join(log), encoding='utf-8')
-                if process.returncode:
+                if process and process.returncode:
                     if 'ishora tokenlarini' in failure_message or 'motion tokens' in failure_message:
                         raise RuntimeError('ASL modeli bu gap uchun harakat yarata olmadi. Nutq matnini tekshirib qayta urinib ko‘ring.')
                     if 'Unsupported text tokens' in failure_message:

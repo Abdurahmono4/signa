@@ -531,7 +531,7 @@ async def frame(id:str,token:str,index:int,request:Request,repeat:int=1):
     return {'ok':True}
 def timestamp(t):
     ms=round(t*1000);return f'{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}'
-PANEL_REVISION = 'hands-v1'
+PANEL_REVISION = 'waist-v2'
 
 
 def signing_panel_size(width: int, panel_width: int) -> tuple[int,int]:
