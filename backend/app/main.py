@@ -227,6 +227,7 @@ def reusable_export(digest, ext, model):
                 or job.get('ext') != ext or job.get('transcript_revision') != 1
                 or settings.get('resolution') != 1080 or not settings.get('subtitles')
                 or settings.get('layout') != 'side_by_side'
+                or (job.get('kind') == 'video' and job.get('panel_revision') != PANEL_REVISION)
                 or settings.get('close_panel') != (job.get('kind') == 'video')
                 or settings.get('size') != (.30 if job.get('kind') == 'video' else .40)
                 or settings.get('motion_revision') != 'rest-transition-v10'
@@ -524,6 +525,18 @@ async def frame(id:str,token:str,index:int,request:Request,repeat:int=1):
     return {'ok':True}
 def timestamp(t):
     ms=round(t*1000);return f'{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}'
+PANEL_REVISION = 'hands-v1'
+
+
+def signing_panel_size(width: int, panel_width: int) -> tuple[int,int]:
+    """Keep the 4:3 capture and at least 64% of its horizontal field of view."""
+    # A fixed scale across frames avoids pumping during rapid hand movements.
+    # Use even dimensions for YUV420, with an aligned center crop.
+    target = min(width * .46, panel_width / .64)
+    figure = panel_width + max(0, int((target - panel_width) / 4)) * 4
+    return figure, round(figure * .75 / 2) * 2
+
+
 def render_job(id,token=None):
     folder=None;proc=None
     try:
@@ -554,11 +567,10 @@ def render_job(id,token=None):
             main_width=w-aw
             ratio=384/512 if settings.get('avatar_model')=='rocketbox' else 512/384
             avatar_h=min(h,round(aw*ratio/2)*2)
-            # Keep the signing figure at its established scale inside a narrower panel.
+            # Enlarge only the signing layer, leaving the source panel unchanged.
             figure_width = aw
             if settings.get('avatar_model') == 'rocketbox' and settings.get('close_panel'):
-                figure_width = max(aw, round(w * .4 / 2) * 2)
-                avatar_h = round(figure_width * ratio / 2) * 2
+                figure_width, avatar_h = signing_panel_size(w, aw)
             graph=f'[{base}]scale={main_width}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:({main_width}-iw)/2:(oh-ih)/2:color=black,setsar=1[bg];[{ai}:v]scale={figure_width}:{avatar_h},crop={aw}:ih[av];[bg][av]overlay={main_width}:(H-h)/2:eof_action=repeat'
         else:
             graph=f'[{base}]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1[bg];[{ai}:v]scale={aw}:-1[av];[bg][av]overlay={x}:H-h-24:eof_action=repeat'
@@ -596,7 +608,7 @@ def render_job(id,token=None):
         from .export_validation import validate_export
         verified=validate_export(info,out_duration,w,h,probe(STORE/id/f"input{job['ext']}"),scale,expected_fps=output_fps)
         check(id,token)
-        update(id,expected_render_token=token,status='done',error=None,phase='MP4 tayyor',progress=100,result_token=job['render_token'],probe=verified)
+        update(id,expected_render_token=token,status='done',error=None,phase='MP4 tayyor',progress=100,result_token=job['render_token'],probe=verified,panel_revision=PANEL_REVISION)
     except Exception as e:fail(id,e,token)
     finally:
         if proc and proc.poll() is None:proc.kill();proc.wait()

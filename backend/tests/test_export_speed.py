@@ -34,6 +34,9 @@ def test_export_cache_requires_same_content_model_revision_and_existing_result()
                    settings=dict(resolution=1080, subtitles=True, layout='side_by_side',
                                  close_panel=True, size=.30, appearance='navy-v1', engine='neural', motion_revision='rest-transition-v10', capture_quality='high'))
         save_job(job)
+        assert main.reusable_export('test-digest', '.mp4', 'small') is None
+        job['panel_revision'] = main.PANEL_REVISION
+        save_job(job)
         assert main.reusable_export('test-digest', '.mp4', 'small')['id'] == ident
         job['settings']['motion_revision'] = 'jaw-retarget-v6'
         save_job(job)
@@ -53,3 +56,15 @@ def test_export_cache_requires_same_content_model_revision_and_existing_result()
         save_job(job)
         (directory / 'result.mp4').unlink()
         assert main.reusable_export('test-digest', '.mp4', 'small') is None
+
+
+@pytest.mark.parametrize('width', [1280, 1920])
+def test_signing_panel_preserves_field_and_yuv_alignment(width):
+    for percent in range(20, 46):
+        panel = round(width * percent / 200) * 2
+        figure, height = main.signing_panel_size(width, panel)
+        assert figure >= panel and panel / figure >= .64
+        assert (figure - panel) % 4 == 0
+        assert height % 2 == 0 and abs(height - .75 * figure) <= 1
+        if percent == 30:
+            assert .455 <= figure / width <= .46
