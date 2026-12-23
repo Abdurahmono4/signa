@@ -284,50 +284,83 @@ def cancel(row):
     return False
 
 
-def reuse_motion_request(data, out, payload):
-    """Reuse an identical ordered model request and rebuild media timing separately."""
-    for request_path in (data / 'neural').glob('*/request.json'):
-        if request_path.parent == out:
+def cached_phrases(data, out, payload):
+    """Each MaDiS segment is decoded independently. Never reuse its old timestamps."""
+    wanted = {s['text'] for s in payload['segments']}
+    settings = {k:v for k,v in payload.items() if k != 'segments'}
+    found = {}
+    for path in sorted((data/'neural').glob('*/request.json')):
+        if path.parent == out:
             continue
         try:
-            if json.loads(request_path.read_text(encoding='utf-8')) != payload:
+            previous = json.loads(path.read_text('utf8'))
+            phrases = {str(s['id']):s['text'] for s in previous.pop('segments')}
+            if previous != settings or wanted.isdisjoint(phrases.values()):
                 continue
-            base = (request_path.parent / 'motion').resolve()
-            index = json.loads((base / 'index.json').read_text(encoding='utf-8'))
-            motions = index['motions']
-            if index['status'] != 'ready' or len(motions) != len(payload['segments']):
+            base = (path.parent/'motion').resolve()
+            if not base.is_relative_to(path.parent.resolve()):
                 continue
-            files = []
-            for motion, segment in zip(motions, payload['segments']):
-                if (motion['model_revision'] != MODEL_REVISION
-                        or motion.get('input_normalization_version') != 'terminal-punctuation-compact-vocabulary-v1'
-                        or motion.get('decoder_guard') != DECODER_GUARD
-                        or str(motion['id']) != str(segment['id'])
-                        or motion['text'] != segment['text']):
-                    raise ValueError('Incompatible cached motion')
-                source = Path(motion['motion_json'])
-                source = (source if source.is_absolute() else base / source).resolve()
-                if not source.is_relative_to(base):
-                    raise ValueError('Invalid cached path')
-                content = source.read_bytes()
-                parsed = json.loads(content)
-                if len(parsed['features']) != motion['frame_count']:
-                    raise ValueError('Incomplete cached motion')
-                files.append(content)
-            target = out / 'motion'
-            target.mkdir(exist_ok=True)
-            for number, (motion, content) in enumerate(zip(motions, files)):
-                filename = f'{number:04d}.json'
-                (target / filename).write_bytes(content)
-                motion['motion_json'] = filename
-                motion.pop('motion_npz', None)
-            temporary = target / 'index.tmp'
-            temporary.write_text(json.dumps(index), encoding='utf-8')
-            temporary.replace(target / 'index.json')
-            return True
-        except (OSError, ValueError, KeyError, TypeError):
+            index = json.loads((base/'index.json').read_text('utf8'))
+            if index['status'] != 'ready':
+                continue
+            for m in index['motions']:
+                text = m['text']
+                if (text not in wanted or phrases.get(str(m['id'])) != text
+                        or m['model_revision'] != MODEL_REVISION
+                        or m.get('decoder_guard') != DECODER_GUARD
+                        or m.get('input_normalization_version') != 'terminal-punctuation-compact-vocabulary-v1'):
+                    continue
+                src = (base/m['motion_json']).resolve()
+                if not src.is_relative_to(base):
+                    continue
+                pose = json.loads(src.read_text('utf8'))
+                frames = pose['features']
+                if (pose.get('text',text) != text or not 4 <= len(frames) <= 400
+                        or len(frames) != m['frame_count']
+                        or any(len(f)!=133 or not all(map(math.isfinite,f)) for f in frames)):
+                    continue
+                if 'max_tokens' in settings and (pose.get('text') != text or pose.get('fps') != 24
+                        or pose.get('model_revision') != MODEL_REVISION or pose.get('decoder_guard') != DECODER_GUARD
+                        or abs(m['duration']-len(frames)/24) > .001):
+                    continue
+                found[text] = (m, pose)
+                wanted.remove(text)
+                if not wanted:
+                    return found
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
             continue
-    return False
+    return found
+
+
+def merge_phrases(out, payload, cached, index):
+    target = out/'motion'
+    target.mkdir(exist_ok=True)
+    generated = {str(m['id']):m for m in index['motions']}
+    ordered = []
+    for i, seg in enumerate(payload['segments']):
+        ident, text = str(seg['id']), seg['text']
+        if text in cached:
+            m, pose = cached[text]
+            filename = f'{i:04d}.json'
+            (target/filename).write_text(json.dumps(dict(pose,id=ident)),encoding='utf8')
+            result = dict(m,id=ident,motion_json=filename,reused=True)
+            result.pop('motion_npz',None)
+            ordered.append(result)
+        elif ident in generated:
+            ordered.append(generated[ident])
+    index.update(motions=ordered, segment_count=len(payload['segments']),
+                 completed_segments=len(ordered), reused_segments=sum(s['text'] in cached for s in payload['segments']))
+    temporary = target/'index.tmp'
+    temporary.write_text(json.dumps(index),encoding='utf8')
+    temporary.replace(target/'index.json')
+
+
+def reuse_motion_request(data, out, payload):
+    cached = cached_phrases(data, out, payload)
+    if not all(s['text'] in cached for s in payload['segments']):
+        return False
+    merge_phrases(out, payload, cached, dict(status='ready',motions=[]))
+    return True
 
 
 def _generate(root, data, row, worker_lock, before_load, stop, unsupported_chunks=None):
@@ -354,10 +387,15 @@ def _generate(root, data, row, worker_lock, before_load, stop, unsupported_chunk
         with worker_lock:
             if stop.is_set():
                 raise InterruptedError()
-            reused = reuse_motion_request(data, out, payload)
-            if reused:
+            cached = cached_phrases(data, out, payload)
+            pending = [s for s in payload['segments'] if s['text'] not in cached]
+            if not pending:
+                merge_phrases(out,payload,cached,dict(status='ready',motions=[]))
                 update(status='processing', phase='reusing_motion', progress=95)
             else:
+                if cached:
+                    request = out/'pending.json'
+                    request.write_text(json.dumps(dict(payload,segments=pending)),encoding='utf8')
                 before_load()
                 update(status='processing', phase='loading_model', progress=2)
                 base = root / 'models' / 'MaDiS'
@@ -365,7 +403,7 @@ def _generate(root, data, row, worker_lock, before_load, stop, unsupported_chunk
                            str(Path(__file__).resolve().parent / 'inference' / 'madis_runner.py'),
                            '--model-root', str(base.resolve()),
                            '--request', str(request), '--output-dir', str(out / 'motion'), '--debug']
-                process, lines = _acquire_worker(command, base, payload, out / 'motion')
+                process, lines = _acquire_worker(command, base, dict(payload,segments=pending), out / 'motion')
                 with _guard:
                     _processes[key] = process
                 started = time.monotonic()
@@ -385,7 +423,7 @@ def _generate(root, data, row, worker_lock, before_load, stop, unsupported_chunk
                     try:
                         event = json.loads(line)
                         if event.get('event') in {'progress', 'segment_completed'}:
-                            completed = min(len(compatible), max(0, int(event.get('completed_segments', 0))))
+                            completed = len(compatible)-len(pending)+min(len(pending), max(0, int(event.get('completed_segments', 0))))
                             update(phase=event.get('stage', 'generating_motion'),
                                    completed_segments=completed,
                                    progress=min(95, max(5, round(5+90*completed/len(compatible)))))
@@ -406,6 +444,8 @@ def _generate(root, data, row, worker_lock, before_load, stop, unsupported_chunk
                         raise RuntimeError('Matndagi ayrim so‘zlar ASL modelining matn lug‘atida yo‘q. Nutq matnini tekshirish kerak.')
                     raise RuntimeError('ASL modeli ishga tushmadi. Model jurnalini tekshirish kerak.')
         index = json.loads((out / 'motion' / 'index.json').read_text(encoding='utf-8'))
+        if cached and pending and index.get('status') == 'ready':
+            merge_phrases(out,payload,cached,index)
         if index.get('status') != 'ready':
             raise ValueError('Model barcha gaplar uchun ijroni yakunlamadi.')
         if stop.is_set():
