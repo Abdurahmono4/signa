@@ -15,7 +15,7 @@ export default function ResearchTools({onImport,disabled,onBusy}:{onImport:(moti
    const d=await r.json();
    if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'Inglizcha gapni tekshiring.');
    validateNeuralMotion(d);
-   onImport(d,'Mahalliy GRU va CNN · tajriba · '+(d.run?.startsWith('rgb-attention-')?'RGB · ':'')+(d.decoder_version==='full'?'to‘liq dekoder · ':'')+d.text);
+   onImport(d,'Mahalliy GRU va CNN · tajriba · '+(d.full_training?'barcha yaroqli videolar · ':'')+(d.run?.startsWith('rgb-attention-')?'RGB · ':'')+(d.decoder_version==='full'?'to‘liq dekoder · ':'')+d.text);
   }catch(e){setError(String(e))}finally{setBusy(false)}
  }
  async function importMotion(file:File){

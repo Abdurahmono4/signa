@@ -19,10 +19,20 @@ def load(complete,limit,view='paired'):
     raw=(root/'manifest.json').read_bytes()
     assert digest(raw)==json.loads((root/'checks.json').read_text())['manifest_sha256']
     rows=json.loads(raw)['splits']
+    cache=root/'paired_rgb'
+    assembled=cache/'complete_views_v2'
+    frozen=complete and assembled.exists()
+    source=assembled if frozen else cache
+    if frozen:
+        report=json.loads((source/'summary.json').read_text())
+        for name,expected in report['hashes'].items():
+            if digest((source/name).read_bytes())!=expected:
+                raise ValueError('Corrupt RGB cache '+name)
     data={}
     for s in ('train','val'):
         by_id={}
-        for line in (root/'paired_rgb'/(s+'.jsonl')).read_bytes().splitlines(keepends=True):
+        folder=source if s=='train' else cache
+        for line in (folder/(s+'.jsonl')).read_bytes().splitlines(keepends=True):
             if not line.endswith(b'\n') and not complete:break
             item=json.loads(line)
             if by_id.setdefault(item['id'],item)!=item:raise ValueError('Conflicting duplicate')
@@ -38,11 +48,16 @@ def load(complete,limit,view='paired'):
             data[split]=[(i,s,t,x[start:start+32]) for i,s,t,x in data[split]]
     if complete and view!='paired':
         from single_view import recover
-        for r,x in recover(view,rows['train']):
+        if frozen:
+            singles=json.loads((source/(view+'.json')).read_text())
+            candidates=[(r,singles[r['id']]) for r in rows['train'] if r['id'] in singles]
+        else:
+            candidates=recover(view,rows['train'])
+        for r,x in candidates:
             data['train'].append((r['id'],r['source'],tuple(re.findall('[a-z0-9]+',r['text'].lower())),x))
     if complete:
         extra={}
-        for line in (root/'paired_rgb/extra.jsonl').read_text().splitlines():
+        for line in (source/'extra.jsonl').read_text().splitlines():
             r=json.loads(line)
             assert r['id'] not in extra
             extra[r['id']]=r
@@ -58,6 +73,10 @@ def load(complete,limit,view='paired'):
                 if view not in r:continue
                 features=r[view]
             data['train'].append((r['id'],r['source'],tuple(re.findall('[a-z0-9]+',r['text'].lower())),features))
+    if frozen:
+        expected=report['both'] if view=='paired' else report['views'][view]['usable']
+        if len(data['train'])!=expected or len({r[0] for r in data['train']})!=expected:
+            raise ValueError('Incomplete training set '+view)
     for col in (0,1,2):
         if {r[col] for r in data['train']} & {r[col] for r in data['val']}:
             raise ValueError('ID/source/text leakage')
@@ -141,4 +160,25 @@ def main():
             import subprocess,sys
             for view in ('front','side'):
                 subprocess.run([sys.executable,'-B',str(Path(__file__).resolve()),'--complete','--view',view],check=True)
-if __name__=='__main__':main()
+def run_once():
+    import msvcrt,sys
+    cache=root/'paired_rgb'
+    if '--complete' not in sys.argv or '--view' in sys.argv or not (cache/'complete_views_v2').exists():
+        return main()
+    with (cache/'complete.lock').open('a+b') as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+        except OSError:
+            print('Complete RGB run already active')
+            return
+        signature=digest((cache/'complete_views_v2/summary.json').read_bytes())
+        done=cache/'complete.done'
+        if not done.exists() or done.read_text()!=signature:
+            main()
+            done.write_text(signature)
+        for view in ('front','side'):
+            target=cache/('recovered-'+view+'.json')
+            write(target,json.loads((cache/'complete_views_v2'/(view+'.json')).read_text()))
+
+if __name__=='__main__':run_once()

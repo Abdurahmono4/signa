@@ -1,6 +1,6 @@
 """Wait for RGB extraction and per-view recovery, run the train-only auxiliary task once."""
 from pathlib import Path
-import json, time, sys, subprocess, msvcrt
+import json, time, sys, subprocess, msvcrt, hashlib
 
 root = Path(__file__).resolve().parent
 cache = root / "paired_rgb"
@@ -11,8 +11,10 @@ def main():
     if done.exists():
         print(done.read_text())
         return
-    while not all((cache/("recovered-"+view+".json")).exists() for view in ("front","side")):
-        time.sleep(60)
+    summary=cache/'complete_views_v2/summary.json'
+    while not (summary.is_file() and (cache/'complete.done').is_file() and
+               hashlib.sha256(summary.read_bytes()).hexdigest()==(cache/'complete.done').read_text()):
+        time.sleep(30)
     with subprocess.Popen([sys.executable,"-B","attention_run.py","--rgb","--complete"],
                           cwd=root, stdout=subprocess.PIPE, text=True) as proc:
         run = None
@@ -29,7 +31,11 @@ def main():
         raise ValueError("Incomplete train run")
     subprocess.run([sys.executable,"-B","generate_local.py","--checkpoint",str(checkpoint),
                     "--evaluate","--text","Today we are going to make a cup of tea."],cwd=root,check=True)
-    done.write_text(run.name)
+    for script in ("verify_training.py","compare_attention.py"):
+        subprocess.run([sys.executable,"-B",script,"--run",str(run)],cwd=root,check=True)
+    tmp=done.with_suffix(".tmp")
+    tmp.write_text(run.name)
+    tmp.replace(done)
 
 
 if __name__ == "__main__":

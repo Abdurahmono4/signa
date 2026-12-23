@@ -34,7 +34,9 @@ class ViewTests(unittest.TestCase):
         params = list(model.parameters())+list(head.parameters())
         opt = torch.optim.Adam(params)
         old = model.enc.weight.detach().clone()
-        self.assertGreater(rgb.extra_steps(model,head,params,opt,words,x[3:],mask[3:],.1),0)
+        observed=torch.zeros_like(mask[3:],dtype=torch.int16)
+        self.assertGreater(rgb.extra_steps(model,head,params,opt,words,x[3:],mask[3:],.1,observed),0)
+        self.assertTrue(torch.equal(observed,mask[3:].short()))
         self.assertFalse(torch.equal(old,model.enc.weight))
         self.assertTrue(torch.equal(old[:3],model.enc.weight[:3]))
 

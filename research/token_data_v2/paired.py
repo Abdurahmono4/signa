@@ -16,20 +16,30 @@ rows=json.loads(verified('manifest.json',checks['manifest_sha256']).read_text(en
 bad=set(json.loads((ds/'train-exclusions.json').read_text())['members'])
 for ar in json.loads((ds/'train-integrity-final-001.json').read_text())['archives']:
     bad.update(r['member'] for r in ar.get('failed_entries',[]))
-def features(z,name):
+def features(z,name,adaptive=False):
     with av.open(io.BytesIO(z.read(name))) as c:
         if not c.streams.video: raise ValueError('no video stream: '+name)
         s=c.streams.video[0]
         s.thread_count=1
+        # Native four-frame spacing whenever possible. For very short clips
+        # measure actual adjacent differences, scaled to a four-frame interval.
+        stride = min(4,max(1,(s.frames-1)//2)) if adaptive and s.frames else 4
+        count=0
         prev=None
         changes=[]
         for i,f in enumerate(c.decode(s)):
-            if i%4: continue
+            count+=1
+            if i%stride: continue
             frame=f.reformat(width=48,height=32,format='gray').to_ndarray().astype('float32')
             if prev is not None:
                 changes.append(abs(frame-prev).reshape(4,8,4,12).mean((1,3)).ravel())
             prev=frame
-        if len(changes)<2 or (s.frames and i+1!=s.frames):raise ValueError('length')
+        if s.frames and count!=s.frames:
+            raise ValueError('incomplete decode')
+        if len(changes)<(1 if adaptive else 2):
+            raise ValueError('length')
+        if stride!=4:
+            changes=np.asarray(changes)*(4.0/stride)
         return np.concatenate([np.mean(changes,0),np.std(changes,0)]).tolist()
 def collect(split,limit):
     log=work/(split+'.jsonl')

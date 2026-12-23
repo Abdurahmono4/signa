@@ -105,6 +105,26 @@ def select_decoder():
         pass
     return pilot
 
+def verified_full():
+    try:
+        name=(HERE/'paired_rgb/attention.done').read_text().strip()
+        if not re.fullmatch(r'rgb-attention-[0-9]+',name):
+            return None
+        path=HERE/'runs'/name
+        report=json.loads((path/'verified_coverage.json').read_text())
+        cfg=json.loads((path/'config.json').read_text())
+        ck=path/'best.pt'
+        if (cfg['complete'] and cfg['epochs']==report['epochs']
+                and cfg['checks']==json.loads((HERE/'checks.json').read_text())
+                and cfg['measured_ids']==report['unique_clips']
+                and cfg['front']+cfg['side']==report['views']
+                and hashlib.sha256(ck.read_bytes()).hexdigest()==report['checkpoint_sha256']):
+            return ck
+    except (OSError,ValueError,KeyError,TypeError):
+        pass
+    return None
+
+
 def preview_checkpoint(base):
     """Only compare complete runs using the same split and validation protocol."""
     winner = base
@@ -113,10 +133,7 @@ def preview_checkpoint(base):
         best = previous['macro_edit'],previous['length_mae']
     except (OSError,ValueError,KeyError,TypeError):
         return base
-    done = HERE/'paired_rgb/attention.done'
     candidates = ['rgb-attention-1798017704346898000']
-    if done.is_file():
-        candidates.append(done.read_text().strip())
     for name in candidates:
         if not re.fullmatch(r'rgb-attention-[0-9]+', name):
             continue
@@ -150,8 +167,11 @@ def main():
     args=ap.parse_args()
     if args.pipe:
         import sys
-        args.text=json.loads(sys.stdin.readline())['text']
-        args.checkpoint=preview_checkpoint(args.checkpoint)
+        payload=json.loads(sys.stdin.readline())
+        args.text=payload['text']
+        # The research view demonstrates the complete training run explicitly.
+        # Retain the earlier selection rule for installations without a verified run.
+        args.checkpoint=verified_full() or preview_checkpoint(args.checkpoint)
     if not args.text:ap.error('Missing English text')
     torch.set_num_threads(3)
     ck=torch.load(args.checkpoint,map_location='cpu',weights_only=True)
@@ -185,7 +205,7 @@ def main():
     item=dict(id='1',text=args.text)
     data=dict(**item,features=poses.tolist(),frame_count=len(poses),fps=24,normalized=False,
         generator='local attention GRU + sampled tokens + distilled CNN',verified=False,
-        seed=1729,temperature=TEMPS,decoder_version=args.decoder.parent.name,run=args.checkpoint.parent.name,tokens=tokens.tolist(),inference_seconds=elapsed)
+        seed=1729,temperature=TEMPS,full_training=args.checkpoint.resolve()==verified_full(),decoder_version=args.decoder.parent.name,run=args.checkpoint.parent.name,tokens=tokens.tolist(),inference_seconds=elapsed)
     if args.pipe:
         print(json.dumps(data,allow_nan=False))
         return

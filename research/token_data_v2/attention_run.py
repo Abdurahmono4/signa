@@ -25,6 +25,8 @@ if rgb:
     from paired_dl import load as load_rgb
     complete = '--complete' in sys.argv
     if complete:
+        if not (HERE/'paired_rgb/complete_views_v2/summary.json').is_file():
+            raise ValueError('Prepare and validate the full training snapshot first')
         from rgb_supervision import build,extra_steps
         keys,features,available,extra_text=build(rows['train'],vocab,cfg)
         mask=available[:len(rows['train'])].any(1)
@@ -68,7 +70,8 @@ def targets(s):
     return [d['motion'][a:b] for a,b in zip(d['motion_offsets'],d['motion_offsets'][1:])]
 truth=targets('val')
 def rep(pred):
-    return np.mean([(p[1:]==p[:-1]).mean(0) for p in pred if len(p)>1],0).tolist()
+    entries=[(p[1:]==p[:-1]).mean(0) for p in pred if len(p)>1]
+    return np.mean(entries,0).tolist() if entries else None
 def evaluate(pred):
     return dict(**metrics(pred,truth),repeats=rep(pred))
 def fit(smoke):
@@ -98,6 +101,9 @@ def fit(smoke):
             seen=0
             rgb_total=0.
             matched=0
+            if train and rgb and complete and not smoke:
+                observed=torch.zeros_like(available,dtype=torch.int16)
+
             with torch.set_grad_enabled(train):
                 for x,l,y,n in batches(data[s],order,cfg['batch']):
                     h,lp=m.encode(x,l)
@@ -109,6 +115,8 @@ def fit(smoke):
                     if rgb and train:
                         ids=order[seen:seen+len(x)]
                         seen+=len(x)
+                        if complete and not smoke:
+                            observed[ids]+=available[ids].short()
                         valid=mask[ids]
                         if valid.any():
                             aux=(auxiliary(h[0])-features[ids]).square()[available[ids]].mean()
@@ -138,7 +146,13 @@ def fit(smoke):
                 log.update(rgb_samples=matched,rgb_mse=rgb_total/matched)
                 if complete and extra_text:
                     log['extra_mse']=extra_steps(m,auxiliary,params,opt,extra_text,
-                        features[seen:],available[seen:],cfg['rgb_weight'])
+                        features[seen:],available[seen:],cfg['rgb_weight'],observed[seen:])
+                if complete:
+                    if not torch.equal(observed,available.short()):
+                        raise ValueError('Skipped or double-counted camera features')
+                    log.update(front_views=int(observed[:,0].sum()),side_views=int(observed[:,32].sum()),
+                               video_ids=int(observed.any(1).sum()),extra_ids=len(extra_text))
+                    save(out/f'coverage-{e}.json',dict(ids=keys,front=observed[:,0].tolist(),side=observed[:,32].tolist()))
             log[s+'_loss']=total/steps+.25*le/len(order)
         if smoke:
             assert len(pred)==32

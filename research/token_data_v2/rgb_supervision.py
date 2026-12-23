@@ -39,7 +39,7 @@ def build(rows, vocab, cfg):
     return keys,features,mask,extra_text
 
 
-def extra_steps(model, head, params, opt, extra_text, targets, valid, weight):
+def extra_steps(model, head, params, opt, extra_text, targets, valid, weight, observed=None):
     total = 0.
     for i in range(0,len(extra_text),64):
         texts = extra_text[i:i+64]
@@ -52,5 +52,7 @@ def extra_steps(model, head, params, opt, extra_text, targets, valid, weight):
         (weight*loss).backward()
         torch.nn.utils.clip_grad_norm_(params,1,error_if_nonfinite=True)
         opt.step()
+        if observed is not None:
+            observed[ids]+=valid[ids].short()
         total += loss.item()*len(texts)
     return total/max(1,len(extra_text))

@@ -52,4 +52,62 @@ Dekoder 384 namunali pilotdan boshlab barcha 30 684 tokenli misol ustidan bir ma
 
 Dastlabki RGB tajribasida 30 684 matn va token juftligi, ulardan 15 782 tasida qo‘shimcha ikki kamerali MSE qo‘llandi. Uch davrdan keyin validationdagi kalibrlangan tahrir masofasi 1,10963 dan 1,10440 ga, uzunlik MAE 8,43359 dan 8,25781 tokenga o‘zgardi. Bu bitta seed va qayta ishlatilgan validation natijasi. Modelning ishora ma’nosini yetkazishi noma’lum.
 
-Tadqiqot oynasi ayni manifest va 256 validation misolida sinovdan o‘tgan RGB variantlarni ko‘radi. Avvalgi variantga nisbatan tahrir masofasi kamayib, uzunlik xatosi oshmasa tanlanadi. Solishtirish uchun har bir variant yonida sampling_validation.json bo‘lishi kerak. Asosiy GRU papkasi runs/attention-1797693831602417400, birinchi RGB varianti runs/rgb-attention-1798017704346898000. Yangi kompyuterga ko‘chirishda vaznlarni va tajriba hisobotlarini alohida ko‘chiring yoki yo‘llarni yangi tajriba nomlariga moslang.
+Tadqiqot oynasi birinchi navbatda barcha train videolari qamrovi tekshirilgan tajribani ko‘rsatadi. U mavjud bo‘lmaganda avvalgi tanlov ishlaydi. Avvalgi variantga nisbatan tahrir masofasi kamayib, uzunlik xatosi oshmasa tanlanadi. Solishtirish uchun har bir variant yonida sampling_validation.json bo‘lishi kerak. Asosiy GRU papkasi runs/attention-1797693831602417400, birinchi RGB varianti runs/rgb-attention-1798017704346898000. Yangi kompyuterga ko‘chirishda vaznlarni va tajriba hisobotlarini alohida ko‘chiring yoki yo‘llarni yangi tajriba nomlariga moslang.
+
+## Barcha yaroqli train videolari bilan tajriba
+
+Ikki arxivda 62 212 ta MP4 mavjud. Takroriy CRC tekshiruvi bitta old kamera faylini tikladi. Har bir rakursni qayta sanash natijasi quyida keltirilgan.
+
+| Kamera | Fayl | Yaroqli | CRC xatosi | Video oqimisiz | Bir kadrli |
+|---|---:|---:|---:|---:|---:|
+| Old | 31 047 | 31 041 | 5 | 0 | 1 |
+| Yon | 31 165 | 31 095 | 1 | 69 | 0 |
+
+31 040 ta jumla ikkala rakursda, 56 tasi yagona yaroqli rakursda mavjud. 69 ta jumlada ikkala tomonda ham ishlatish mumkin bo‘lgan video yo‘q. 118 ta yo‘q old kamera fayli video soniga qo‘shilmagan. 30 684 jumla uchun harakat tokenlari mavjud. Qolgan 412 jumla matn enkoderini video faolligi orqali o‘qitadi.
+
+Qisqa kliplarda qadam 1–3 kadrgacha kamayadi. Yorqinlik farqi 4/qadam ga ko‘paytiriladi. Bu taxminiy masshtablash juda qisqa videolarda xatoni oshirishi mumkin. Bir dona farqdan olingan standart og‘ish nol. Bo‘sh yoki bitta kadrli oqimlardan sun’iy harakat yaratilmaydi. Ushbu eksperiment kadrlar farqidan olingan 32 qiymatni har bir kamera uchun yordamchi maqsad sifatida ishlatadi. Model barcha piksellardan barmoq koordinatalarini mustaqil topishni o‘rganmaydi.
+
+### Qayta bajarish
+
+Avval token keshi, paired_rgb/val.jsonl, train.jsonl va extra.jsonl mavjudligini tekshiring. Mahalliy muhitdagi o‘qitish ishlari uchun loyiha Python muhitida PyAV, $py muhitida PyTorch kerak. Birinchi buyruqlar hali qayta ishlanmagan fayllarni o‘qiydi. complete_views_v2 katalogi mavjud bo‘lsa eski natijaga tegilmaydi. Yangi ma’lumotlar uchun alohida tajriba katalogidan foydalaning.
+
+~~~powershell
+Set-Location D:\SignBridge-UZ\research\token_data_v2
+$av = "..\..\.venv\Scripts\python.exe"
+$py = "$modelRoot\runtime\.venv\Scripts\python.exe"
+& $py -B check_rgb_masks.py
+& $py -B check_rgb_training.py
+& $av -B adaptive_views.py
+& $av -B assemble_rgb.py $py
+& $py -B after_rgb.py
+& $py -B verify_training.py
+& $py -B compare_attention.py
+~~~
+
+Asosiy tekshiruvlar paired_rgb/complete_views_v2/summary.json va excluded.json ichida. Har bir davrning coverage-N.json fayli kamera belgilari va jumla identifikatorlarini saqlaydi. verify_training.py ularni ZIP tarkibi va rad etilgan yozuvlar bilan solishtiradi. Har bir kamera bir davrda aynan bir marta hisobga olinishi kerak. Yakuniy tekshiruv verified_coverage.json ga yoziladi. compare_attention.py 256 ta validation jumlasini 102 ta manba videosi bo‘yicha guruhlab, 5 000 marta qayta tanlaydi. Bir seed bo‘yicha hisoblangan interval yangi o‘qitishlardagi o‘zgaruvchanlikni ifodalamaydi.
+
+254 ta yaroqli ikki rakursli validation namunada alohida faollik modellari RMSE ko‘rsatkichlari quyidagicha. Kichik qiymat afzal.
+
+| Maqsad | O‘rtacha qiymat | Neyron tarmoq |
+|---|---:|---:|
+| Old kamera | 2,32454 | 2,32851 |
+| Yon kamera | 1,49403 | 1,48546 |
+| Ikkala kamera | 1,95399 | 1,94767 |
+
+Old kamera bo‘yicha o‘rtacha qiymat kuchliroq chiqdi. Bu natijalar avatar tarjimasi to‘g‘riligini o‘lchamaydi.
+
+### Uch davr yakuni
+
+Mahalliy tajriba runs/rgb-attention-1798029175275320100 papkasida. Uchala davrda 31 096 jumlaga tegishli 62 136 kamera yozuvi ishlatilgani verify_training.py orqali ZIP ro‘yxati bilan tasdiqlandi. Kadrlar oldindan hisoblangan xususiyatlar ko‘rinishida qatnashdi. Eski ketma-ket skaner jurnali faqat bitta jarayonni ko‘rsatadi. Yakuniy to‘plam ikkala skaner yozuvlarini klip identifikatori bo‘yicha birlashtiradi. SHA-256 qiymati 0c040f457bd2f33d007c25c1f17ef4e2f63fb51a4dbda18d07f829be726e7800 bo‘lgan best.pt fayli tanlandi.
+
+| Davr | Train loss | Validation loss | Greedy tahrir xatosi |
+|---|---:|---:|---:|
+| 1 | 4,44461 | 4,74430 | 1,14052 |
+| 2 | 4,10111 | 4,72584 | 1,14515 |
+| 3 | 4,02056 | 4,67534 | 1,10685 |
+
+Train loss ustuni token va uzunlik yo‘qotishini bildiradi. RGB yordamchi yo‘qotishlari epochs.json ichida alohida. Uch davrning o‘qitish va validation vaqti 178,24 soniya. Video xususiyatlarini ajratish bunga kirmaydi.
+
+Bir xil kalibrlangan tanlashda tahrir xatosi RGB ishlatilmagan modelda 1,10963, qisman RGB modelida 1,10440, to‘liq RGB modelida 1,09040. Davomiylik xatosi mos ravishda 8,43359, 8,25781 va 8,30078 token. Shu sabab oldingi ikkala mezonga asoslangan avtomatik tanlov qisman RGB modelini saqlaydi. Tadqiqot ko‘rigi esa qamrovi tekshirilgan to‘liq modelni namoyish qiladi. Asosiy video eksporti o‘zgarishsiz.
+
+RGB ishlatilmagan variantga nisbatan 102 manba bo‘yicha o‘rtacha tahrir xatosi kamayishining 95 foizli bootstrap oralig‘i 0,01373–0,02970. Uzunlikdagi farq oralig‘i −0,00965 dan 0,49061 gacha. Bu validationdagi izlanish natijasi. Test ajratmasi ishlatilmadi. Semantik moslik hali baholanmagan.
