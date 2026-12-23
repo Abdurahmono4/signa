@@ -1,0 +1,1 @@
+{"seeds":[1729,1730,1731],"hidden":64,"batch":32,"epochs":5,"lr":0.003,"threads":4,"length_weight":0.25}

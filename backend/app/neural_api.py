@@ -78,3 +78,42 @@ def motion(id:str,motion_id:int,key:str):
     path=Path(record['motion_json']);path=path if path.is_absolute() else base/path;path=path.resolve()
     if not path.is_relative_to(base.resolve()) or not path.exists():raise HTTPException(404,'Harakat topilmadi.')
     return FileResponse(path,media_type='application/json')
+
+# Isolated research preview, never used by /render or by the normal video pipeline.
+from pydantic import BaseModel, Field
+import subprocess
+
+
+class LocalMotionInput(BaseModel):
+    text: str = Field(min_length=1, max_length=450)
+
+
+_preview_lock = threading.Lock()
+
+
+@router.post('/research/local-motion')
+def local_motion(body: LocalMotionInput):
+    import re
+    if not 1 <= len(re.findall('[A-Za-z0-9]+',body.text)) <= 100:
+        raise HTTPException(422,'1–100 so‘zdan iborat inglizcha gap kiriting.')
+    folder = ROOT/'research/token_data_v2'
+    python = MODEL_ROOT/'models/MaDiS/runtime/.venv/Scripts/python.exe'
+    checkpoint = folder/'runs/attention-1797693831602417400/best.pt'
+    script = folder/'generate_local.py'
+    decoder = folder/'local_pose/decoder.pt'
+    if not all(p.is_file() for p in (python, checkpoint, script, decoder)):
+        raise HTTPException(503,'Mahalliy model fayllari o‘rnatilmagan.')
+    if not _preview_lock.acquire(blocking=False):
+        raise HTTPException(409,'Boshqa tajriba tugashini kuting.')
+    try:
+        result = subprocess.run([str(python),'-B',str(script),'--checkpoint',str(checkpoint),'--pipe'],
+            input=json.dumps({'text':body.text}),capture_output=True,text=True,encoding='utf8',
+            timeout=90,check=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        motion = json.loads(result.stdout)
+        if motion.get('error')=='unknown_words':
+            raise HTTPException(422,'Gapda model lug‘atida yo‘q so‘z bor.')
+        return motion
+    except (OSError,subprocess.SubprocessError,ValueError) as exc:
+        raise HTTPException(503,'Mahalliy modelda harakat yaratilmadi.') from exc
+    finally:
+        _preview_lock.release()

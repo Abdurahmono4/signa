@@ -43,3 +43,14 @@ docs/*.html
 *.ckpt
 assets/animations/*
 !assets/animations/demo-asl-hello.json
+
+# Local research caches, extracted clips, manifests and weights
+/research/token_data_v2/local_pose/
+/research/token_data_v2/paired_rgb/
+/research/token_data_v2/runs/
+/research/token_data_v2/smoke/
+/research/token_data_v2/*.npz
+/research/token_data_v2/manifest.json
+/research/token_data_v2/vocab.json
+/research/gru_pilot/pilot/
+/research/gru_pilot/smoke/

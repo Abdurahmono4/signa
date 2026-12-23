@@ -1,0 +1,1 @@
+{"seed":1729,"train":2000,"val":256,"epochs":5,"batch":32,"hidden":64,"lr":0.003,"threads":4,"length_weight":0.25}
