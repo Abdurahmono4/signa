@@ -21,7 +21,9 @@ def test_repeated_frames_are_bounded_and_retryable():
             assert client.put(f'/api/jobs/{ident}/frames/{token}/{index}?repeat={repeat}', content=raw).status_code == 422
         assert client.put(url.replace(token, uuid.uuid4().hex), content=raw).status_code == 409
 
-def test_export_cache_requires_same_content_model_revision_and_existing_result():
+def test_export_cache_requires_same_content_model_revision_and_existing_result(monkeypatch):
+    # This fixture explicitly targets the legacy MaDiS path.
+    monkeypatch.setattr('backend.app.local_video.active',lambda:None)
     with TestClient(main.app):
         ident, token = uuid.uuid4().hex, uuid.uuid4().hex
         directory = STORE / ident / token
@@ -38,6 +40,14 @@ def test_export_cache_requires_same_content_model_revision_and_existing_result()
         job['panel_revision'] = main.PANEL_REVISION
         save_job(job)
         assert main.reusable_export('test-digest', '.mp4', 'small')['id'] == ident
+        with monkeypatch.context() as patch:
+            patch.setattr('backend.app.local_video.active',lambda:dict(revision='local-v1'))
+            assert main.reusable_export('test-digest', '.mp4', 'small') is None
+            job['neural_summary']={'local_model':'local-v1'}
+            save_job(job)
+            assert main.reusable_export('test-digest', '.mp4', 'small')['id']==ident
+            del job['neural_summary']
+            save_job(job)
         job['settings']['motion_revision'] = 'jaw-retarget-v6'
         save_job(job)
         assert main.reusable_export('test-digest', '.mp4', 'small') is None

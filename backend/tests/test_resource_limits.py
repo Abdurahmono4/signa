@@ -34,6 +34,8 @@ def test_disk_estimate_includes_png_encoded_video_and_free_margin(monkeypatch,tm
     assert render_resources.required_render_bytes(0,1)<needed
 
 def test_api_does_not_enqueue_too_many_compatible_chunks(monkeypatch):
+    # This fixture explicitly targets the legacy MaDiS path.
+    monkeypatch.setattr('backend.app.local_video.active',lambda:None)
     with TestClient(main.app) as client:
         ident=uuid.uuid4().hex
         save_job({'id':ident,'status':'ready','translation':{'items':[]},'language':'en','duration':100,'segments':[{'text':'Synthetic.','start':0,'end':1}]})

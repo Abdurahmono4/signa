@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from .core import ROOT,STORE,get_job
 from . import neural_engine as engine
 from .timing import allocate_speech_pauses, motion_time_scale
-from . import neural_preflight
+from . import neural_preflight,local_video
 from .neural_limits import limits,check_chunks
 router=APIRouter(prefix='/api')
 worker_lock=threading.Lock()
@@ -19,17 +19,23 @@ def row_for(id):
     if not re.fullmatch('[a-f0-9]{32}',id):raise HTTPException(404,'Ish topilmadi.')
     job=get_job(id)
     if not job:raise HTTPException(404,'Ish topilmadi.')
-    return {'id':id,'revision':1,'duration':job['duration'],'segments':json.dumps(job['segments'])}
+    local=local_video.active()
+    return {**({'local':local} if local else {}),'id':id,'revision':1,'duration':job['duration'],'segments':json.dumps(job['segments'])}
 @router.get('/neural/health')
-def neural_health():return engine.readiness(MODEL_ROOT)
+def neural_health():
+    local=local_video.active()
+    if not local:return engine.readiness(MODEL_ROOT)
+    ready='weights' in local and (MODEL_ROOT/'models/MaDiS/runtime/.venv/Scripts/python.exe').is_file()
+    return dict(ready=ready,model='SignBridge GRU + CNN',revision=local['revision'],device='cpu',
+                missing=[] if ready else ['local model'],installing=False,downloaded_bytes=0,total_bytes=0)
 @router.post('/jobs/{id}/neural')
 def generate(id:str):
     row=row_for(id);job=get_job(id)
     if job.get('language')!='en':raise HTTPException(422,'ML modeliga inglizcha nutq kerak.')
     if job['status'] not in ['ready','done','failed','cancelled'] or not job['segments'] or job.get('translation') is None:raise HTTPException(409,'Avval nutq matnini tayyorlang.')
     if job['duration']>1200:raise HTTPException(422,'Media 20 daqiqadan oshmasin.')
-    if not engine.readiness(MODEL_ROOT)['ready']:raise HTTPException(503,'MaDiS modeli yoki alohida CPU muhiti tayyor emas.')
-    try:compatibility=neural_preflight.inspect(MODEL_ROOT,engine.chunks(job['segments']))
+    if not neural_health()['ready']:raise HTTPException(503,'Harakat modeli yoki CPU muhiti tayyor emas.')
+    try:compatibility=local_video.inspect(engine.chunks(job['segments'])) if row.get('local') else neural_preflight.inspect(MODEL_ROOT,engine.chunks(job['segments']))
     except (OSError,ValueError,pickle.UnpicklingError) as exc:raise HTTPException(503,'Model matn lug‘atini tekshirib bo‘lmadi.') from exc
     unsupported=compatibility['unsupported_chunks']
     try:check_chunks(compatibility['checked_chunks']-len(unsupported))
@@ -61,7 +67,7 @@ def plan(id:str):
     except ValueError as e:raise HTTPException(422,str(e))
     for item in items:
         item['start']*=scale;item['end']*=scale
-    return {'items':items,'coverage':0,'supported_words':0,'total_words':raw['total_words'],
+    return {'local_model':raw.get('local_model'),'items':items,'coverage':0,'supported_words':0,'total_words':raw['total_words'],
             'timing_scale':scale,'output_duration':row.get('duration',raw.get('media_duration',0))*scale,
             'generated_phrases':raw['playable_signs'],'kind':'model_generated',
             'unsupported_phrases':raw.get('unsupported_phrases',0),'caption_words':raw.get('caption_words',0),

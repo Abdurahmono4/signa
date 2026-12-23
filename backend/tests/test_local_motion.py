@@ -29,3 +29,19 @@ def test_preview_releases_lock_on_unknown_words(tmp_path, monkeypatch):
             api.local_motion(api.LocalMotionInput(text="unseenword"))
         assert error.value.status_code == 422
         assert not api._preview_lock.locked()
+
+def test_local_vocabulary_preserves_unknown_intervals(tmp_path, monkeypatch):
+    from backend.app import local_video
+    monkeypatch.setattr(local_video, 'BASE', tmp_path)
+    (tmp_path/'vocab.json').write_text('{"hello":2,"world":3}')
+    segments=[dict(id='0',text='Hello, world!'),dict(id='1',text='Hello unseen')]
+    assert local_video.inspect(segments)==dict(checked_chunks=2,unsupported_chunks=[
+        dict(chunk_id='1',reason='tokenizer_unsupported')])
+    assert segments[1]['text']=='Hello unseen'
+
+
+def test_motion_cache_respects_local_revision():
+    from backend.app.neural_engine import key_for
+    raw=dict(id='one',revision=1,segments='[]')
+    assert len({key_for(raw),key_for(dict(raw,local=dict(revision='a'))),
+                key_for(dict(raw,local=dict(revision='b')))})==3

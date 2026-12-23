@@ -13,6 +13,7 @@ from .core import ROOT,STORE,ASSETS,db,initialize,save_job,get_job,signs,binary,
 from .translation import translate
 from . import how2sign
 from .neural_api import router as neural_router
+from . import local_video
 from .timing import tempo_filters, rocketbox_capture_fps
 from .speech_audio import decode_speech_audio
 from .frame_validation import validate_png_frame
@@ -24,6 +25,15 @@ pool=ThreadPoolExecutor(max_workers=1); cancelled=set(); models={};lock=threadin
 LIMIT=100*1024*1024; FPS=12
 @asynccontextmanager
 async def lifespan(app):
+    # During a rolling local upgrade the original process owns dataset scans
+    # and restart recovery. Never mark its jobs as failed from the new process.
+    if os.environ.get('SIGNBRIDGE_ROLLING_UPGRADE')=='1':
+        from . import neural_engine
+        try:
+            yield
+        finally:
+            neural_engine.shutdown()
+        return
     initialize()
     with db() as c:
         for row in c.execute('SELECT data FROM jobs').fetchall():
@@ -144,7 +154,7 @@ def edit_transcript(id:str,data:TranscriptEdit):
     if segments==job['segments']:return how2sign.refresh_human_timing(job)
     if sum(len(s['text']) for s in segments)>100000:raise HTTPException(413,'Matn juda katta.')
     from . import neural_engine
-    neural_engine.cancel({'id':id,'revision':1,'duration':job['duration'],'segments':json.dumps(job['segments'])})
+    neural_engine.cancel({**({'local':local_video.active()} if local_video.active() else {}),'id':id,'revision':1,'duration':job['duration'],'segments':json.dumps(job['segments'])})
     translation=how2sign.translate_asl('',segments,job['duration'])
     history=job.get('previous_results',[])
     if job.get('result_token'):history=[*history,{'token':job['result_token'],'settings':job.get('settings')}]
@@ -230,6 +240,7 @@ def reusable_export(digest, ext, model):
                 or (job.get('kind') == 'video' and job.get('panel_revision') != PANEL_REVISION)
                 or settings.get('close_panel') != (job.get('kind') == 'video')
                 or settings.get('size') != (.30 if job.get('kind') == 'video' else .40)
+                or (job.get('neural_summary') or {}).get('local_model') != (local_video.active() or {}).get('revision')
                 or settings.get('motion_revision') != 'paced-panel-v13'
                 or settings.get('capture_quality') != 'high'
                 or settings.get('appearance') != 'navy-v1' or settings.get('engine') != 'neural'):
@@ -343,7 +354,7 @@ def process(data:ProcessRequest):
         job=job_of(data.job_id)
         if job['status'] in ['processing','queued','rendering','frames']:raise HTTPException(409,'Jarayon ishlayapti.')
         from . import neural_engine
-        neural_engine.cancel({'id':job['id'],'revision':1,'duration':job['duration'],'segments':json.dumps(job['segments'])})
+        neural_engine.cancel({**({'local':local_video.active()} if local_video.active() else {}),'id':job['id'],'revision':1,'duration':job['duration'],'segments':json.dumps(job['segments'])})
         history=job.get('previous_results',[])
         previous=job.get('result_token')
         if previous and not any(record.get('token')==previous for record in history):
@@ -420,6 +431,7 @@ def render_start(id:str,settings:RenderSettings):
         motion_plan=plan(id);scale=motion_plan['timing_scale']
         unsupported_intervals=[{'start':item['start'],'end':item['end']} for item in motion_plan.get('items',[]) if item.get('unsupported')]
         neural_summary={key:motion_plan.get(key,0) for key in ['generated_phrases','unsupported_phrases','caption_words','total_words']}
+        if motion_plan.get('local_model'):neural_summary['local_model']=motion_plan['local_model']
         neural_summary['partial']=bool(neural_summary['unsupported_phrases'])
     render_fps=24 if settings.avatar_model=='rocketbox' else FPS
     if settings.avatar_model=='rocketbox' and settings.motion_revision in ('adaptive-cadence-v8','wrist-transition-v9','rest-transition-v10','finger-reference-v11','portrait-v12','paced-panel-v13'):
@@ -465,6 +477,9 @@ def frame_size(job):
 def render_resume(id:str,data:ResumeRenderRequest):
     settings=data.model_dump(exclude={'token'})
     def eligible(job):
+        if (settings.get('engine')=='neural' and (job.get('neural_summary') or {}).get('local_model')
+                != (local_video.active() or {}).get('revision')):
+            return False
         return (job.get('render_token')==data.token and job.get('settings')==settings
                 and (job['status']=='frames' or job['status']=='failed' and job.get('resume_frames') is True))
     job=job_of(id)
@@ -599,7 +614,10 @@ def render_job(id,token=None):
         if settings.get('engine')=='neural':
             credit+=' Avatar: Microsoft Rocketbox Female Adult 01, MIT; https://github.com/microsoft/Microsoft-Rocketbox .' if settings.get('avatar_model')=='rocketbox' else ''
             if settings.get('motion_revision'):credit+=f" Retargeting revision: {settings['motion_revision']}."
-            credit+=' Motion model: MaDiS / How2Sign; https://github.com/2000ZRL/MaDiS ; model license CC-BY-NC-ND-4.0. Experimental retargeted 3D output, unverified.'
+            local_id=(job.get('neural_summary') or {}).get('local_model')
+            if local_id:
+                credit+=f' Motion model: SignBridge GRU + CNN ({local_id}). Training references: How2Sign, MaDiS tokens and distilled poses. Experimental, unverified ASL.'
+            else:credit+=' Motion model: MaDiS / How2Sign; https://github.com/2000ZRL/MaDiS ; model license CC-BY-NC-ND-4.0. Experimental retargeted 3D output, unverified.'
         elif any(i.get('video_url') for i in (job.get('translation') or {}).get('items',[])):
             credit+=' ASL recordings: How2Sign, Amanda Duarte et al., CVPR 2021; https://how2sign.github.io/ ; CC-BY-NC-4.0. Changes: crop, chroma key, temporal alignment, video composition.'
         args+=['-metadata','title=SignBridge UZ research result','-metadata',f'comment={credit}']

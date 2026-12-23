@@ -14,6 +14,8 @@ def test_mapping_rejects_python_object_construction():
     with pytest.raises(ValueError):DataOnly(io.BytesIO(pickle.dumps(Exception('unsafe')))).load()
 
 def test_incompatible_input_is_rejected_before_enqueue(monkeypatch):
+    # This fixture explicitly targets the legacy MaDiS path.
+    monkeypatch.setattr('backend.app.local_video.active',lambda:None)
     from backend.app import neural_api
     from backend.app.core import save_job
     from fastapi.testclient import TestClient
@@ -29,6 +31,8 @@ def test_incompatible_input_is_rejected_before_enqueue(monkeypatch):
         assert response.status_code==422
 
 def test_partial_input_passes_unsupported_ids_without_rewriting_transcript(monkeypatch):
+    # This fixture explicitly targets the legacy MaDiS path.
+    monkeypatch.setattr('backend.app.local_video.active',lambda:None)
     from backend.app import neural_api
     from backend.app.core import save_job,get_job
     from fastapi.testclient import TestClient

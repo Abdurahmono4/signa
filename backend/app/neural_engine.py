@@ -11,6 +11,7 @@ import re
 import subprocess
 import threading
 import time
+from . import local_video
 from .neural_text import model_caption,INPUT_NORMALIZATION
 from .neural_limits import check_chunks,MAX_MOTION_FRAMES
 from .inference.synchronized_decoder import DECODER_GUARD
@@ -203,7 +204,7 @@ def chunks(segments):
 
 
 def key_for(row):
-    value = json.dumps([row['id'], row['revision'], row['segments'], MODEL_REVISION, CACHE_VERSION],
+    value = json.dumps([row['id'], row['revision'], row['segments'], row.get('local',{}).get('revision',MODEL_REVISION), CACHE_VERSION],
                        ensure_ascii=False, separators=(',', ':'))
     return hashlib.sha256(value.encode()).hexdigest()[:32]
 
@@ -383,13 +384,36 @@ def _generate(root, data, row, worker_lock, before_load, stop, unsupported_chunk
         payload = {'segments': [{'id': s['id'], 'text': model_caption(s['text'])} for s in compatible],
                    'input_normalization': INPUT_NORMALIZATION,
                    'max_tokens': 100, 'threads': 8, 'seed': 1234}
+        local=row.get('local')
+        if local:
+            payload=dict(**local,segments=[dict(id=s['id'],text=s['text']) for s in compatible])
         request.write_text(json.dumps(payload), encoding='utf-8')
         with worker_lock:
             if stop.is_set():
                 raise InterruptedError()
-            cached = cached_phrases(data, out, payload)
+            cached = {} if local else cached_phrases(data, out, payload)
             pending = [s for s in payload['segments'] if s['text'] not in cached]
-            if not pending:
+            if local:
+                update(status='processing',phase='generating_motion',progress=5)
+                python=root/'models/MaDiS/runtime/.venv/Scripts/python.exe'
+                with (out/'local.log').open('w',encoding='utf8') as log:
+                    process=subprocess.Popen([str(python),'-B',str(local_video.BASE/'video_motion.py'),
+                        str(request.resolve()),str((out/'motion').resolve())],stdout=log,stderr=log,
+                        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                    with _guard:
+                        _processes[key]=process
+                    started=time.monotonic()
+                    while process.poll() is None:
+                        if stop.wait(.2):
+                            raise InterruptedError()
+                        if time.monotonic()-started>120+5*len(compatible):
+                            raise TimeoutError('Mahalliy model vaqt chegarasidan oshdi.')
+                        done=len(list((out/'motion').glob('[0-9]*.json')))
+                        update(completed_segments=min(done,len(compatible)),progress=min(95,5+round(90*done/len(compatible))))
+                    if process.returncode:
+                        raise ValueError('Mahalliy model ijro yarata olmadi. Model jurnalini tekshiring.')
+                    process=None
+            elif not pending:
                 merge_phrases(out,payload,cached,dict(status='ready',motions=[]))
                 update(status='processing', phase='reusing_motion', progress=95)
             else:
@@ -455,6 +479,7 @@ def _generate(root, data, row, worker_lock, before_load, stop, unsupported_chunk
         if not index['motions']:
             raise ValueError('Model yaroqli avatar harakati yaratmadi. Matn va subtitrni yuklab olishingiz mumkin.')
         plan = build_plan(row, segments, index['motions'], key, [*(unsupported_chunks or []), *rejected])
+        if local: plan['local_model']=local['revision']
         temp = out / 'plan.tmp'
         temp.write_text(json.dumps(plan, ensure_ascii=False), encoding='utf-8')
         temp.replace(out / 'plan.json')
@@ -523,7 +548,7 @@ def build_plan(row, segments, motions, key, unsupported_chunks=None):
             continue
         clip = {'id': f'neural-{key}-{segment["id"]}', 'phrase': segment['text'],
             'duration': float(motion['duration']), 'keyframes': [], 'status': 'model_generated',
-            'source': 'MaDiS-How2Sign', 'license': 'CC-BY-NC-ND-4.0',
+            'source': row.get('local',{}).get('revision','MaDiS-How2Sign'), 'license': 'CC-BY-NC-ND-4.0',
             'neural_asset': f'/api/jobs/{row["id"]}/neural/motions/{segment["id"]}?key={key}'}
         append(segment['text'], start, end, clip, segment['segment_index'])
         source_cursor = end

@@ -111,3 +111,17 @@ Train loss ustuni token va uzunlik yo‘qotishini bildiradi. RGB yordamchi yo‘
 Bir xil kalibrlangan tanlashda tahrir xatosi RGB ishlatilmagan modelda 1,10963, qisman RGB modelida 1,10440, to‘liq RGB modelida 1,09040. Davomiylik xatosi mos ravishda 8,43359, 8,25781 va 8,30078 token. Shu sabab oldingi ikkala mezonga asoslangan avtomatik tanlov qisman RGB modelini saqlaydi. Tadqiqot ko‘rigi esa qamrovi tekshirilgan to‘liq modelni namoyish qiladi. Asosiy video eksporti o‘zgarishsiz.
 
 RGB ishlatilmagan variantga nisbatan 102 manba bo‘yicha o‘rtacha tahrir xatosi kamayishining 95 foizli bootstrap oralig‘i 0,01373–0,02970. Uzunlikdagi farq oralig‘i −0,00965 dan 0,49061 gacha. Bu validationdagi izlanish natijasi. Test ajratmasi ishlatilmadi. Semantik moslik hali baholanmagan.
+
+## Asosiy video eksportiga ulanish
+
+Server ishga tushganda tekshirilgan attention.done, verified_coverage.json va vaznlar topilsa, inglizcha video uchun mahalliy GRU va CNN ishlatiladi. SIGNBRIDGE_LOCAL_GRU=0 bilan eski MaDiS rejimini ochish mumkin. Mahalliy vaznlar tekshiruvdan o‘tmasa tizim xabar beradi. Asosiy xizmatni yangilash uchun serverni qayta ishga tushirish kerak. Oddiy start.bat 5174 va 8001 portlarini ishlatadi. Ixtiyoriy SIGNBRIDGE_ROLLING_UPGRADE=1 faqat avvalgi server ishlab turganda yangilangan mahalliy APIga vaqtincha o‘tishga xizmat qiladi. 8015 portdagi jarayon dastlabki serverning bazasi va skaneridan foydalanadi. Alohida QA portlari 5175 va 8014.
+
+Bitta videoning barcha iboralari uchun vaznlar bir marta yuklanadi. Og‘iz va yuz xususiyatlari filtrlanmaydi. Kichik keskin teskari burilishlar bilak va barmoqlarda chegaralangan holda yumshatiladi. Ketma-ket bir yo‘nalishdagi harakat, statik poza, katta burilish va boshlanish/tugash kadrlari saqlanadi. Kesh kaliti model vaznlari va harakat kodiga bog‘liq. Lug‘atda yo‘q so‘z qatnashgan ibora subtitrda qoladi. Barcha iboralar rad etilsa avatar ijrosi berilmaydi.
+
+~~~powershell
+& $py -B check_video_hands.py
+~~~
+
+256 validation klipida etalon tokenlar mahalliy CNN yordamida dekodlandi. Barmoq burchak komponentlarining o‘rtacha uchinchi chekli farq normasi 0,09367 dan 0,08391 ga kamaydi. Birinchi farq ham 6,97 foiz kichraydi. Bu yumshatish ta’sirini bildiradi. Juda qisqa mazmunli harakat ham yumshashi mumkin. ASL tushunarliligi bo‘yicha xulosa uchun ekspert sinovi kerak.
+
+Brauzer orqali ikki alohida MP4 yuklandi. Asosiy sahifa 2,239 s va 4,049 s kirishlarga H.264 va AAC formatida 1920×1080 video qaytardi. Har ikki faylda ham bitta ibora generatsiya qilindi. Tekshirilgan model local-gru-20824ccb8d6f9b66. Sinov qisqa inglizcha kliplar bilan chegaralangan.
